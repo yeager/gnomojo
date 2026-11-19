@@ -55,6 +55,12 @@ EFFECTS = [
     (_("GLITCH"), "glitch", "media-playlist-shuffle-symbolic"),
     (_("KALEIDO"), "kaleido", "view-grid-symbolic"),
     (_("HALO"), "halo", "weather-clear-symbolic"),
+    (_("VHS TAPE"), "vhs", "media-record-symbolic"),
+    (_("PRISM"), "prism", "weather-clear-night-symbolic"),
+    (_("DREAM GLOW"), "dream", "weather-clear-symbolic"),
+    (_("NIGHT VISION"), "night", "weather-night-symbolic"),
+    (_("POP ART"), "pop-art", "applications-graphics-symbolic"),
+    (_("RAINBOW"), "rainbow", "color-select-symbolic"),
     (_("PUPPY LENS"), "puppy", "puppy"), (_("CAT LENS"), "cat", "cat"),
     (_("ALIEN LENS"), "alien", "alien"), (_("GLAM GLASSES"), "glasses", "glasses"),
     (_("ROYAL CROWN"), "crown", "crown"), (_("HEART CLOUD"), "hearts", "hearts"),
@@ -539,6 +545,67 @@ class GnoMojo(Gtk.Application):
                 tint = Image.new("RGB", im.size, (155, 100, 255))
                 glow = Image.blend(glow, tint, .23)
                 im = Image.blend(im, glow, .42)
+            elif self.effect == "vhs":
+                r, g, b = im.split()
+                im = Image.merge("RGB", (ImageChops.offset(r, 4, 0), g,
+                                          ImageChops.offset(b, -4, 0)))
+                draw = ImageDraw.Draw(im, "RGB")
+                phase = int(time.monotonic() * 37) % max(1, h)
+                for y in range(phase % 4, h, 4):
+                    draw.line((0, y, w, y), fill=(10, 8, 20), width=1)
+                band_y = phase % max(1, h - 20)
+                band = im.crop((0, band_y, w, band_y + 12))
+                im.paste(ImageChops.offset(band, int(10 + 8 * math.sin(phase)), 0),
+                         (0, band_y))
+                im = Image.blend(im, Image.effect_noise(im.size, 22).convert("RGB"), .045)
+            elif self.effect == "prism":
+                r, g, b = im.split()
+                r = ImageChops.offset(r, 7, -2)
+                b = ImageChops.offset(b, -7, 2)
+                im = Image.merge("RGB", (r, g, b))
+                im = ImageEnhance.Color(im).enhance(1.7)
+                leak = Image.new("RGB", im.size, (255, 70, 175))
+                im = Image.blend(im, leak, .08 + .04 * math.sin(time.monotonic() * 1.1))
+            elif self.effect == "dream":
+                soft = im.filter(ImageFilter.GaussianBlur(max(5, w // 65)))
+                bloom = ImageEnhance.Brightness(soft).enhance(1.35)
+                pink = Image.new("RGB", im.size, (255, 183, 222))
+                blue = Image.new("RGB", im.size, (133, 170, 255))
+                tint = Image.blend(pink, blue, .5 + .15 * math.sin(time.monotonic() * .7))
+                bloom = Image.blend(bloom, tint, .22)
+                im = Image.blend(im, bloom, .38)
+            elif self.effect == "night":
+                gray = ImageOps.autocontrast(ImageOps.grayscale(im))
+                green = ImageOps.colorize(gray, black="#03130c", blackpoint=0,
+                                          mid="#32a85b", midpoint=120,
+                                          white="#d6ff9a", whitepoint=255).convert("RGB")
+                green = Image.blend(green, Image.effect_noise(im.size, 36).convert("RGB"), .07)
+                vignette = Image.new("L", im.size, 0)
+                ImageDraw.Draw(vignette).ellipse((-w * .15, -h * .2, w * 1.15, h * 1.2), fill=255)
+                vignette = vignette.filter(ImageFilter.GaussianBlur(max(18, w // 8)))
+                im = Image.composite(green, Image.new("RGB", im.size, (0, 8, 4)), vignette)
+                draw = ImageDraw.Draw(im)
+                draw.rectangle((12, 12, 42, 15), fill="#8cff9a")
+                draw.rectangle((12, 12, 15, 42), fill="#8cff9a")
+                draw.rectangle((w - 42, 12, w - 12, 15), fill="#8cff9a")
+                draw.rectangle((w - 15, 12, w - 12, 42), fill="#8cff9a")
+            elif self.effect == "pop-art":
+                color = ImageEnhance.Color(im).enhance(1.8)
+                poster = ImageOps.posterize(color, 3)
+                gray = ImageOps.grayscale(poster)
+                ink = ImageOps.colorize(gray, black="#1d174d", white="#ffd84d").convert("RGB")
+                hot = ImageOps.colorize(gray, black="#122b59", white="#ff4e78").convert("RGB")
+                im = Image.blend(ink, hot, .38)
+                draw = ImageDraw.Draw(im)
+                for y in range(10, h, 16):
+                    for x in range(10, w, 16):
+                        if (x // 16 + y // 16) % 2 == 0:
+                            draw.ellipse((x, y, x + 2, y + 2), fill="#fff2bd")
+            elif self.effect == "rainbow":
+                hue, sat, val = im.convert("HSV").split()
+                shift = int((time.monotonic() * 24) % 256)
+                hue = hue.point(lambda value: (value + shift) % 256)
+                im = Image.merge("HSV", (hue, ImageEnhance.Contrast(sat).enhance(1.15), val)).convert("RGB")
             elif self.effect in {"puppy", "cat", "alien", "glasses", "crown", "hearts"}:
                 im = self.apply_face_lens(im)
             if self.scene == "custom" and self.custom_background:
@@ -602,9 +669,10 @@ class GnoMojo(Gtk.Application):
         aspect = asset.width / asset.height
 
         if self.effect in {"puppy", "cat"}:
-            target_h = int(fh * 1.08)
+            target_h = int(fh * (1.03 if self.effect == "puppy" else 1.05))
             target_w = int(target_h * aspect)
-            pos = (int(cx - target_w / 2), int(y - fh * .12))
+            offset = .14 if self.effect == "puppy" else .17
+            pos = (int(cx - target_w / 2), int(y - fh * offset))
         elif self.effect in {"alien", "glasses"}:
             target_w = int(fw * (1.50 if self.effect == "alien" else 1.42))
             target_h = int(target_w / aspect)
@@ -618,12 +686,12 @@ class GnoMojo(Gtk.Application):
         elif self.effect == "crown":
             target_w = int(fw * 1.55)
             target_h = int(target_w / aspect)
-            pos = (int(cx - target_w / 2), int(y + fh * .10 - target_h))
+            pos = (int(cx - target_w / 2), int(y + fh * .04 - target_h))
         else:  # Floating heart cloud
             target_w = int(fw * 1.18)
             target_h = int(target_w / aspect)
             drift = math.sin(time.monotonic() * 1.3) * fw * .04
-            pos = (int(cx - target_w / 2 + drift), int(y - fh * .08))
+            pos = (int(cx - target_w / 2 + drift), int(y - fh * .13))
 
         lens = asset.resize((target_w, target_h), Image.Resampling.LANCZOS)
         layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
