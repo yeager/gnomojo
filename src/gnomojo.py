@@ -509,10 +509,20 @@ class GnoMojo(Gtk.Application):
         if not self._face_detection_attempted:
             self._face_detection_attempted = True
             cascade_dir = getattr(getattr(cv2, "data", None), "haarcascades", "")
-            candidates = ([os.path.join(cascade_dir, "haarcascade_frontalface_default.xml")]
-                          if cascade_dir else []) + [
+            candidates = [os.path.join(ROOT, "assets", "cascades",
+                                       "haarcascade_frontalface_default.xml")]
+            candidates.append(os.path.join(ROOT, "assets",
+                                           "haarcascade_frontalface_default.xml"))
+            if cascade_dir:
+                candidates.append(os.path.join(cascade_dir,
+                                               "haarcascade_frontalface_default.xml"))
+            candidates += [
                 "/usr/share/opencv4/haarcascades/haarcascade_frontalface_default.xml",
                 "/usr/share/opencv/haarcascades/haarcascade_frontalface_default.xml",
+                os.path.join(os.environ.get("XDG_DATA_HOME",
+                                            os.path.expanduser("~/.local/share")),
+                             "opencv", "haarcascades",
+                             "haarcascade_frontalface_default.xml"),
             ]
             cascade_path = next((path for path in candidates if os.path.isfile(path)), None)
             if cascade_path:
@@ -521,8 +531,8 @@ class GnoMojo(Gtk.Application):
             return image
 
         gray = np.asarray(image.convert("L"))
-        faces = self._face_cascade.detectMultiScale(gray, scaleFactor=1.12,
-                                                    minNeighbors=5, minSize=(64, 64))
+        faces = self._face_cascade.detectMultiScale(gray, scaleFactor=1.08,
+                                                    minNeighbors=4, minSize=(48, 48))
         if len(faces) == 0:
             return image
         x, y, fw, fh = max(faces, key=lambda rect: rect[2] * rect[3])
@@ -542,7 +552,10 @@ class GnoMojo(Gtk.Application):
         elif self.effect in {"alien", "glasses"}:
             target_w = int(fw * 1.38)
             target_h = int(target_w / aspect)
-            pos = (int(cx - target_w / 2), int(y + fh * .30))
+            # The alien eyes and glasses assets are facial overlays, so align
+            # their centers with the eye line near the upper third of a face.
+            eye_line = .19 if self.effect == "alien" else .25
+            pos = (int(cx - target_w / 2), int(y + fh * eye_line))
         elif self.effect == "crown":
             target_w = int(fw * 1.48)
             target_h = int(target_w / aspect)
