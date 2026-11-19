@@ -1,0 +1,1 @@
+YuNet is the lightweight face and eye landmark detector from OpenCV Zoo. The bundled 2023mar ONNX model is used for camera lenses. Model source: https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet . License text is included here.
