@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=GnoMojo Camera
+GenericName=Camera
+Comment=Playful camera effects and virtual camera
+Exec=gnomojo
+Icon=com.github.yeager.GnoMojo
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;GTK;GNOME;
+Keywords=Camera;Webcam;Effects;Virtual Camera;
+StartupNotify=true

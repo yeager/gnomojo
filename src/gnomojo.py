@@ -1,0 +1,765 @@
+#!/usr/bin/env python3
+"""GnoMojo: a playful camera for GNOME."""
+import gettext
+import locale
+import math
+import os
+import shutil
+import subprocess
+import threading
+import time
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gst", "1.0")
+from gi.repository import Gdk, Gio, GLib, Gst, Gtk
+
+try:
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import AyatanaAppIndicator3 as AppIndicator
+except (ValueError, ImportError):
+    AppIndicator = None
+
+APP_ID = "com.github.yeager.GnoMojo"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+LOCALE = os.path.join(ROOT, "locale")
+if not os.path.isdir(LOCALE):
+    LOCALE = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "locale")
+# Respect LANGUAGE first (GNU gettext convention), then the active message locale.
+language_env = os.environ.get("LANGUAGE", "").split(":")
+message_locale = locale.getlocale(locale.LC_MESSAGES)[0]
+language_env.extend([message_locale, os.environ.get("LC_MESSAGES"), os.environ.get("LANG")])
+languages = []
+for language in language_env:
+    if language:
+        normalized = language.split(".")[0].split("@")[0].replace("_", "-")
+        if normalized not in languages:
+            languages.append(normalized)
+_ = gettext.translation("gnomojo", localedir=LOCALE, languages=languages, fallback=True).gettext
+
+Gst.init(None)
+
+EFFECTS = [
+    (_("NONE"), "none", "camera-web-symbolic"),
+    (_("FLIP"), "flip", "object-flip-vertical-symbolic"),
+    (_("MONO"), "mono", "color-select-symbolic"),
+    (_("NEON"), "neon", "weather-clear-night-symbolic"),
+    (_("PIXEL"), "pixel", "view-grid-symbolic"),
+    (_("WARM"), "warm", "weather-clear-symbolic"),
+    (_("FISHEYE"), "fisheye", "zoom-in-symbolic"),
+    (_("THERMAL"), "thermal", "temperature-symbolic"),
+    (_("COMIC"), "comic", "applications-graphics-symbolic"),
+    (_("GLITCH"), "glitch", "media-playlist-shuffle-symbolic"),
+    (_("KALEIDO"), "kaleido", "view-grid-symbolic"),
+    (_("HALO"), "halo", "weather-clear-symbolic"),
+    (_("PUPPY LENS"), "puppy", "puppy"), (_("CAT LENS"), "cat", "cat"),
+    (_("ALIEN LENS"), "alien", "alien"), (_("GLAM GLASSES"), "glasses", "glasses"),
+    (_("ROYAL CROWN"), "crown", "crown"), (_("HEART CLOUD"), "hearts", "hearts"),
+]
+SCENES = [
+    (_("NONE scene"), "none", None), (_("OFFICE"), "office", "office"),
+    (_("BEACH"), "beach", "beach"), (_("BAR"), "bar", "bar"),
+    (_("CAFE"), "cafe", "cafe"), (_("ROOFTOP"), "rooftop", "rooftop"),
+    (_("SUNSET"), "sunset", "sunset"), (_("SPACE"), "space", "space"),
+    (_("AURORA"), "aurora", "space"), (_("FOREST"), "forest", "forest"),
+    (_("LAVENDER"), "lavender", "lavender"),
+]
+
+LENS_FILES = {key: os.path.join(ROOT, "assets", "lenses", f"{key}.png")
+              for key in ("puppy", "cat", "alien", "glasses", "crown", "hearts")}
+SCENE_FILES = {key: os.path.join(ROOT, "assets", "backgrounds", f"{filename}.jpg")
+               for _, key, filename in SCENES if filename}
+SCENE_THUMBNAILS = {key: os.path.join(ROOT, "assets", "backgrounds", "thumbs", f"{filename}.jpg")
+                    for _, key, filename in SCENES if filename}
+LENS_THUMBNAILS = {key: os.path.join(ROOT, "assets", "lenses", "thumbs", f"{key}.png")
+                   for key in LENS_FILES}
+
+
+class CameraWorker:
+    def __init__(self, device, frame_callback, status_callback):
+        self.device = device
+        self.frame_callback = frame_callback
+        self.status_callback = status_callback
+        self.stop_event = threading.Event()
+        self.capture = None
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        if self.capture is not None:
+            self.capture.set_state(Gst.State.NULL)
+        self.thread.join(timeout=2)
+
+    def run(self):
+        launch = (f'v4l2src device="{self.device}" ! video/x-raw,width=640,height=480,framerate=30/1 '
+                  '! videoconvert ! video/x-raw,format=RGB ! appsink name=framesink max-buffers=1 drop=true sync=false')
+        try:
+            self.capture = Gst.parse_launch(launch)
+            sink = self.capture.get_by_name("framesink")
+            self.capture.set_state(Gst.State.PLAYING)
+            bus = self.capture.get_bus()
+            GLib.idle_add(self.status_callback, "")
+            while not self.stop_event.is_set():
+                msg = bus.timed_pop_filtered(0, Gst.MessageType.ERROR)
+                if msg:
+                    raise RuntimeError(msg.parse_error()[0].message)
+                sample = sink.emit("try-pull-sample", 200 * Gst.MSECOND)
+                if sample is None:
+                    continue
+                buf = sample.get_buffer()
+                caps = sample.get_caps().get_structure(0)
+                width, height = caps.get_value("width"), caps.get_value("height")
+                ok, info = buf.map(Gst.MapFlags.READ)
+                if not ok:
+                    continue
+                try:
+                    frame = bytes(info.data[:width * height * 3])
+                finally:
+                    buf.unmap(info)
+                GLib.idle_add(self.frame_callback, frame, width, height)
+        except Exception as exc:
+            GLib.idle_add(self.status_callback, str(exc))
+        finally:
+            if self.capture:
+                self.capture.set_state(Gst.State.NULL)
+
+
+class GnoMojo(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.window = None
+        self.worker = None
+        self.devices = []
+        self.effect = "none"
+        self.scene = "none"
+        self.custom_background = None
+        self.mirror = True
+        self.paused = False
+        self.virtual = None
+        self.latest_frame = None
+        self.indicator = None
+        self.minimize_requested = False
+        self._face_cascade = None
+        self._face_detection_attempted = False
+        self._lens_assets = {}
+
+    def do_activate(self):
+        if self.window:
+            self.window.present()
+            return
+        self.build_window()
+        self.window.present()
+        GLib.timeout_add(700, self.refresh_devices)
+        self.setup_indicator()
+        if self.minimize_requested:
+            self.window.set_visible(False)
+
+    def build_window(self):
+        self.window = Gtk.ApplicationWindow(application=self, title=_("GnoMojo Camera"))
+        self.window.set_default_size(1120, 760)
+        self.window.add_css_class("app-window")
+        self.window.connect("close-request", self.on_close)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer.add_css_class("app-shell")
+        self.window.set_child(outer)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        header.add_css_class("topbar")
+        logo = Gtk.Label(label="✦")
+        logo.add_css_class("brand-mark")
+        header.append(logo)
+        titlebox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        title = Gtk.Label(label="GnoMojo")
+        title.set_xalign(0)
+        title.add_css_class("brand-title")
+        subtitle = Gtk.Label(label=_("A little camera magic"))
+        subtitle.set_xalign(0)
+        subtitle.add_css_class("brand-subtitle")
+        titlebox.append(title)
+        titlebox.append(subtitle)
+        header.append(titlebox)
+        spacer = Gtk.Box(hexpand=True)
+        header.append(spacer)
+        live = Gtk.Label(label="●  " + _("LIVE STUDIO"))
+        live.add_css_class("live-pill")
+        header.append(live)
+        self.minimize_button = Gtk.Button(label="⌄")
+        self.minimize_button.set_tooltip_text(_("Minimize to status area"))
+        self.minimize_button.add_css_class("icon-button")
+        self.minimize_button.connect("clicked", lambda *_: self.minimize())
+        header.append(self.minimize_button)
+        outer.append(header)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=22)
+        body.set_margin_top(20)
+        body.set_margin_bottom(18)
+        body.set_margin_start(22)
+        body.set_margin_end(22)
+        outer.append(body)
+
+        preview_column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, hexpand=True)
+        body.append(preview_column)
+        self.preview = Gtk.Picture()
+        self.preview.set_content_fit(Gtk.ContentFit.CONTAIN)
+        self.preview.set_hexpand(True)
+        self.preview.set_vexpand(True)
+        self.preview.add_css_class("preview")
+        self.placeholder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.placeholder.set_halign(Gtk.Align.CENTER)
+        self.placeholder.set_valign(Gtk.Align.CENTER)
+        camera_icon = Gtk.Label(label="📷")
+        camera_icon.add_css_class("placeholder-icon")
+        self.placeholder.append(camera_icon)
+        offline = Gtk.Label(label=_("CAMERA OFFLINE"))
+        offline.add_css_class("placeholder-title")
+        self.placeholder.append(offline)
+        note = Gtk.Label(label=_("No camera signal yet. Choose a camera below to bring the magic to life."))
+        note.set_wrap(True)
+        note.set_max_width_chars(44)
+        note.set_justify(Gtk.Justification.CENTER)
+        note.add_css_class("placeholder-note")
+        self.placeholder.append(note)
+        self.camera_status = Gtk.Label(label="")
+        self.camera_status.set_wrap(True)
+        self.camera_status.add_css_class("placeholder-note")
+        self.placeholder.append(self.camera_status)
+        self.preview_overlay = Gtk.Overlay()
+        self.preview_overlay.set_child(self.preview)
+        self.preview_overlay.add_overlay(self.placeholder)
+        self.preview_overlay.add_css_class("preview-frame")
+        preview_column.append(self.preview_overlay)
+
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        controls.add_css_class("camera-controls")
+        self.device_model = Gtk.StringList.new([_("Choose a camera…")])
+        self.device_dropdown = Gtk.DropDown(model=self.device_model)
+        self.device_dropdown.set_hexpand(True)
+        self.device_dropdown.add_css_class("device-select")
+        self.device_dropdown.connect("notify::selected", self.select_device)
+        controls.append(self.device_dropdown)
+        self.mirror_button = Gtk.ToggleButton(label="↔")
+        self.mirror_button.set_active(True)
+        self.mirror_button.set_tooltip_text(_("Mirror preview"))
+        self.mirror_button.add_css_class("icon-button")
+        self.mirror_button.connect("toggled", self.toggle_mirror)
+        controls.append(self.mirror_button)
+        self.pause_button = Gtk.Button(label="Ⅱ")
+        self.pause_button.set_tooltip_text(_("Pause"))
+        self.pause_button.add_css_class("icon-button")
+        self.pause_button.connect("clicked", self.toggle_pause)
+        controls.append(self.pause_button)
+        preview_column.append(controls)
+
+        sidebar_scroll = Gtk.ScrolledWindow()
+        sidebar_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sidebar_scroll.set_size_request(370, -1)
+        sidebar_scroll.set_hexpand(False)
+        sidebar_scroll.set_vexpand(True)
+        sidebar_scroll.add_css_class("sidebar-scroll")
+        self.sidebar_scroll = sidebar_scroll
+        body.append(sidebar_scroll)
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        sidebar.set_size_request(310, -1)
+        sidebar.add_css_class("sidebar")
+        sidebar_scroll.set_child(sidebar)
+        self.section(sidebar, _("EFFECTS"))
+        effects_grid = Gtk.Grid(column_spacing=8, row_spacing=8)
+        sidebar.append(effects_grid)
+        self.effect_buttons = {}
+        for i, (name, key, icon_name) in enumerate(EFFECTS):
+            b = Gtk.ToggleButton()
+            b.set_child(self.tile(icon_name, name, key, LENS_THUMBNAILS.get(key)))
+            b.add_css_class("effect-tile")
+            b.set_active(key == self.effect)
+            b.connect("toggled", self.effect_selected, key)
+            effects_grid.attach(b, i % 3, i // 3, 1, 1)
+            self.effect_buttons[key] = b
+
+        self.section(sidebar, _("BACKGROUND SCENES"))
+        scene_grid = Gtk.Grid(column_spacing=8, row_spacing=8)
+        sidebar.append(scene_grid)
+        self.scene_buttons = {}
+        for i, (name, key, image_key) in enumerate(SCENES):
+            b = Gtk.ToggleButton()
+            thumbnail = SCENE_THUMBNAILS.get(key)
+            b.set_child(self.tile(image_key, name, key, thumbnail))
+            b.add_css_class("scene-tile")
+            b.set_active(key == self.scene)
+            b.connect("toggled", self.scene_selected, key)
+            scene_grid.attach(b, i % 3, i // 3, 1, 1)
+            self.scene_buttons[key] = b
+        choose = Gtk.Button(label=_("Choose image…"))
+        choose.add_css_class("choose-image")
+        choose.connect("clicked", self.choose_background)
+        sidebar.append(choose)
+
+        vc = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        vc.add_css_class("virtual-card")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.append(Gtk.Label(label="◎"))
+        vl = Gtk.Label(label=_("Virtual camera"))
+        vl.set_xalign(0)
+        vl.set_hexpand(True)
+        vl.add_css_class("virtual-title")
+        row.append(vl)
+        self.virtual_button = Gtk.Button(label=_("Start"))
+        self.virtual_button.add_css_class("suggested-action")
+        self.virtual_button.connect("clicked", self.toggle_virtual)
+        row.append(self.virtual_button)
+        vc.append(row)
+        self.virtual_status = Gtk.Label(label=_("Select GnoMojo Camera in your video-call app."))
+        self.virtual_status.set_xalign(0)
+        self.virtual_status.set_wrap(True)
+        self.virtual_status.add_css_class("virtual-status")
+        vc.append(self.virtual_status)
+        sidebar.append(vc)
+        self.load_css()
+
+    def section(self, parent, text):
+        label = Gtk.Label(label=text)
+        label.set_xalign(0)
+        label.add_css_class("section-title")
+        parent.append(label)
+
+    def tile(self, icon_name, name, key=None, thumbnail=None):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        if thumbnail and os.path.isfile(thumbnail):
+            icon = Gtk.Picture.new_for_filename(thumbnail)
+            icon.set_content_fit(Gtk.ContentFit.COVER)
+            icon.set_size_request(64, 38)
+            icon.add_css_class("tile-thumb")
+            box.append(icon)
+        else:
+            icon = Gtk.Image.new_from_icon_name(icon_name or "image-x-generic-symbolic")
+            icon.set_pixel_size(26)
+            icon.add_css_class("tile-icon")
+            box.append(icon)
+        title = Gtk.Label(label=name)
+        title.add_css_class("tile-name")
+        title.set_wrap(True)
+        title.set_justify(Gtk.Justification.CENTER)
+        title.set_max_width_chars(15)
+        box.append(title)
+        return box
+
+    def load_css(self):
+        css = """
+        .app-window { background: #11101a; color: #f5f1fc; }
+        .app-shell { background: #11101a; color: #f5f1fc; }
+        .topbar { padding: 18px 24px; background: #171522; border-bottom: 1px solid #302a3e; }
+        .brand-mark { color: #e3adff; background: #38294b; border-radius: 14px; padding: 8px 12px; font-size: 24px; }
+        .brand-title { font-size: 20px; font-weight: 800; }
+        .brand-subtitle { color: #a49aae; font-size: 12px; }
+        .live-pill { color: #ff9eac; background: #46232f; border-radius: 14px; padding: 8px 12px; font-size: 11px; font-weight: 800; }
+        .icon-button { color: #eee7f7; background: #272332; border: 1px solid #3b3546; border-radius: 12px; min-width: 42px; min-height: 40px; font-size: 18px; }
+        .preview-frame { background: #1c1926; border: 1px solid #373042; border-radius: 20px; min-height: 485px; }
+        .preview { border-radius: 18px; }
+        .placeholder-icon { color: #ac7bd7; font-size: 48px; }
+        .placeholder-title { color: #eee5f9; font-weight: 800; letter-spacing: 2px; }
+        .placeholder-note { color: #aaa0b6; }
+        .camera-controls { background: #1b1824; border: 1px solid #302b39; border-radius: 14px; padding: 9px; }
+        .device-select { min-height: 40px; }
+        .sidebar { padding: 4px 0; }
+        .sidebar-scroll, .sidebar-scroll viewport { background: #11101a; border: none; }
+        .section-title { color: #aaa0b7; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; margin-top: 3px; }
+        .effect-tile, .scene-tile { background: #1d1a27; color: #f3edf9; border: 1px solid #332d3c; border-radius: 13px; min-width: 96px; min-height: 78px; padding: 7px; }
+        .effect-tile:hover, .scene-tile:hover { background: #2a2435; }
+        .effect-tile:checked, .scene-tile:checked { background: #392849; border-color: #c47bea; box-shadow: inset 0 0 0 1px #c47bea; }
+        .tile-icon { color: #c9a8f5; }
+        .tile-thumb { border-radius: 7px; }
+        .tile-name { color: #d7cfe1; font-size: 10px; font-weight: 800; letter-spacing: .5px; }
+        .choose-image { color: #e4d9ee; background: #292431; border: 1px solid #403747; border-radius: 12px; min-height: 38px; }
+        .virtual-card { background: #1e1a28; border: 1px solid #453650; border-radius: 15px; padding: 13px; margin-top: 4px; }
+        .virtual-title { font-weight: 800; }
+        .virtual-status { color: #a79bac; font-size: 11px; }
+        """
+        provider = Gtk.CssProvider()
+        provider.load_from_data(css)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def refresh_devices(self):
+        self.devices = []
+        self.device_model.splice(0, self.device_model.get_n_items(), [_("Choose a camera…")])
+        for path in sorted(p for p in os.listdir("/dev") if p.startswith("video") and p[5:].isdigit()):
+            full = "/dev/" + path
+            if not os.access(full, os.R_OK):
+                continue
+            self.devices.append(full)
+            self.device_model.append(full)
+        # Prefer the first readable video node and begin the preview automatically.
+        if self.devices:
+            self.device_dropdown.set_selected(1)
+        return GLib.SOURCE_REMOVE
+
+    def select_device(self, dropdown, _pspec):
+        index = dropdown.get_selected()
+        if index == 0 or index - 1 >= len(self.devices):
+            return
+        if self.worker:
+            self.stop_camera()
+        self.paused = False
+        self.worker = CameraWorker(self.devices[index - 1], self.on_frame, self.camera_error)
+        self.worker.start()
+
+    def on_frame(self, frame, width, height):
+        self.latest_frame = (frame, width, height)
+        if self.paused:
+            return GLib.SOURCE_REMOVE
+        output = self.process_frame(frame, width, height)
+        self.show_frame(output, width, height)
+        if self.virtual:
+            self.push_virtual_frame(output, width, height)
+        return GLib.SOURCE_REMOVE
+
+    def process_frame(self, raw, w, h):
+        # Pillow handles artistic transforms; OpenCV is used for face-tracked lenses.
+        try:
+            from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
+            im = Image.frombytes("RGB", (w, h), raw)
+            if self.mirror:
+                im = ImageOps.mirror(im)
+            if self.effect == "flip":
+                im = im.rotate(180)
+            elif self.effect == "mono":
+                im = ImageOps.grayscale(im).convert("RGB")
+            elif self.effect == "warm":
+                im = ImageEnhance.Color(im).enhance(1.25)
+                tint = Image.new("RGB", im.size, (255, 168, 94))
+                im = Image.blend(im, tint, .14)
+            elif self.effect == "neon":
+                im = ImageEnhance.Color(im).enhance(2.3)
+                im = ImageEnhance.Contrast(im).enhance(1.3)
+                im = ImageOps.invert(im)
+            elif self.effect == "pixel":
+                small = im.resize((max(1, w // 24), max(1, h // 24)), Image.Resampling.BILINEAR)
+                im = small.resize((w, h), Image.Resampling.NEAREST)
+            elif self.effect == "fisheye":
+                cx, cy = w / 2, h / 2
+                mesh = []
+                cols, rows = 20, 15
+                for row in range(rows):
+                    for col in range(cols):
+                        x0, x1 = col * w / cols, (col + 1) * w / cols
+                        y0, y1 = row * h / rows, (row + 1) * h / rows
+                        points = []
+                        for x, y in ((x0,y0), (x1,y0), (x1,y1), (x0,y1)):
+                            dx, dy = (x-cx)/cx, (y-cy)/cy
+                            scale = 1.0 + 0.24 * (dx*dx + dy*dy)
+                            points.extend((cx + dx*scale*cx, cy + dy*scale*cy))
+                        mesh.append(((int(x0), int(y0), int(x1), int(y1)), tuple(points)))
+                im = im.transform((w,h), Image.Transform.MESH, mesh,
+                                  resample=Image.Resampling.BICUBIC, fillcolor=(12,8,22))
+            elif self.effect == "thermal":
+                gray = ImageOps.autocontrast(ImageOps.grayscale(im))
+                im = ImageOps.colorize(gray, black="#160047", blackpoint=0,
+                                       mid="#ed1768", midpoint=120,
+                                       white="#fff174", whitepoint=255).convert("RGB")
+            elif self.effect == "comic":
+                base = ImageOps.posterize(ImageEnhance.Color(im).enhance(1.65), 3)
+                edges = ImageOps.invert(ImageOps.grayscale(im).filter(ImageFilter.FIND_EDGES))
+                edges = ImageEnhance.Contrast(edges).enhance(3.0)
+                im = ImageChops.multiply(base, edges.convert("RGB"))
+            elif self.effect == "glitch":
+                r, g, b = im.split()
+                r = ImageChops.offset(r, 5, 0)
+                b = ImageChops.offset(b, -5, 0)
+                im = Image.merge("RGB", (r, g, b))
+                draw = ImageDraw.Draw(im, "RGB")
+                phase = int(time.monotonic() * 9) % max(1, h)
+                for y in range(phase, h, 5):
+                    draw.line((0, y, w, y), fill=(18, 12, 36), width=1)
+                band_y = (phase * 7) % max(1, h - 18)
+                band = im.crop((0, band_y, w, band_y + 12))
+                im.paste(ImageChops.offset(band, 18, 0), (0, band_y))
+            elif self.effect == "kaleido":
+                left = im.crop((0, 0, w // 2, h // 2))
+                top = Image.new("RGB", (w, h // 2))
+                top.paste(left, (0, 0))
+                top.paste(ImageOps.mirror(left), (w // 2, 0))
+                bottom = ImageOps.flip(top)
+                im = Image.new("RGB", (w, h))
+                im.paste(top, (0, 0))
+                im.paste(bottom, (0, h // 2))
+            elif self.effect == "halo":
+                glow = ImageEnhance.Brightness(im.filter(ImageFilter.GaussianBlur(15))).enhance(1.3)
+                tint = Image.new("RGB", im.size, (155, 100, 255))
+                glow = Image.blend(glow, tint, .23)
+                im = Image.blend(im, glow, .42)
+            elif self.effect in {"puppy", "cat", "alien", "glasses", "crown", "hearts"}:
+                im = self.apply_face_lens(im)
+            if self.scene == "custom" and self.custom_background:
+                bg = Image.open(self.custom_background).convert("RGB").resize(im.size)
+                im = Image.blend(bg, im, .55)
+            elif self.scene != "none":
+                im = self.decorate_scene(im)
+            return im.tobytes()
+        except Exception:
+            return raw
+
+    def apply_face_lens(self, image):
+        """Detect a face and composite a generated 3D lens asset over it."""
+        import cv2
+        import numpy as np
+        from PIL import Image
+
+        if not self._face_detection_attempted:
+            self._face_detection_attempted = True
+            cascade_dir = getattr(getattr(cv2, "data", None), "haarcascades", "")
+            candidates = ([os.path.join(cascade_dir, "haarcascade_frontalface_default.xml")]
+                          if cascade_dir else []) + [
+                "/usr/share/opencv4/haarcascades/haarcascade_frontalface_default.xml",
+                "/usr/share/opencv/haarcascades/haarcascade_frontalface_default.xml",
+            ]
+            cascade_path = next((path for path in candidates if os.path.isfile(path)), None)
+            if cascade_path:
+                self._face_cascade = cv2.CascadeClassifier(cascade_path)
+        if self._face_cascade is None or self._face_cascade.empty():
+            return image
+
+        gray = np.asarray(image.convert("L"))
+        faces = self._face_cascade.detectMultiScale(gray, scaleFactor=1.12,
+                                                    minNeighbors=5, minSize=(64, 64))
+        if len(faces) == 0:
+            return image
+        x, y, fw, fh = max(faces, key=lambda rect: rect[2] * rect[3])
+        asset_path = LENS_FILES.get(self.effect)
+        if not asset_path or not os.path.isfile(asset_path):
+            return image
+        if self.effect not in self._lens_assets:
+            self._lens_assets[self.effect] = Image.open(asset_path).convert("RGBA")
+        asset = self._lens_assets[self.effect]
+        cx = x + fw / 2
+        aspect = asset.width / asset.height
+
+        if self.effect in {"puppy", "cat"}:
+            target_h = int(fh * 1.20)
+            target_w = int(target_h * aspect)
+            pos = (int(cx - target_w / 2), int(y - fh * .10))
+        elif self.effect in {"alien", "glasses"}:
+            target_w = int(fw * 1.38)
+            target_h = int(target_w / aspect)
+            pos = (int(cx - target_w / 2), int(y + fh * .30))
+        elif self.effect == "crown":
+            target_w = int(fw * 1.48)
+            target_h = int(target_w / aspect)
+            pos = (int(cx - target_w / 2), int(y - fh * .50))
+        else:  # Floating heart cloud
+            target_w = int(fw * 1.18)
+            target_h = int(target_w / aspect)
+            drift = math.sin(time.monotonic() * 1.3) * fw * .04
+            pos = (int(cx - target_w / 2 + drift), int(y - fh * .08))
+
+        lens = asset.resize((target_w, target_h), Image.Resampling.LANCZOS)
+        layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+        layer.paste(lens, pos, lens)
+        return Image.alpha_composite(image.convert("RGBA"), layer).convert("RGB")
+
+    def decorate_scene(self, im):
+        """Blend a generated environment scene and animate subtle light details."""
+        from PIL import Image, ImageDraw, ImageOps
+
+        scene = self.scene
+        path = SCENE_FILES.get(scene)
+        if path and os.path.isfile(path):
+            if not hasattr(self, "_scene_cache"):
+                self._scene_cache = {}
+            if scene not in self._scene_cache:
+                self._scene_cache[scene] = Image.open(path).convert("RGB")
+            background = ImageOps.fit(self._scene_cache[scene], im.size,
+                                      method=Image.Resampling.LANCZOS)
+            # Keep the live camera visible while letting the realistic scene read clearly.
+            im = Image.blend(background, im, .55)
+
+        w, h = im.size
+        phase = time.monotonic()
+        overlay = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        if scene == "aurora":
+            # Soft, slowly moving ribbons over the generated space environment.
+            for band, color in enumerate(((55, 244, 201, 38), (108, 125, 255, 30), (170, 80, 255, 24))):
+                top, bottom = [], []
+                for px in range(-24, w + 25, 16):
+                    wave = math.sin(px / 86 + phase * .32 + band * 1.7)
+                    y0 = h * (.17 + band * .045) + wave * h * .055
+                    top.append((px, y0))
+                    bottom.append((px, y0 + h * .075))
+                draw.polygon(top + list(reversed(bottom)), fill=color)
+        if scene in {"aurora", "space"}:
+            for i in range(24):
+                px = (i * 131 + phase * (8 + i % 5)) % w
+                py = (i * 71 + 13) % int(h * .72)
+                pulse = int(90 + 100 * (0.5 + 0.5 * math.sin(phase * 1.5 + i)))
+                r = 1 + i % 2
+                draw.ellipse((px-r, py-r, px+r, py+r), fill=(255, 255, 255, pulse))
+        elif scene in {"bar", "cafe", "rooftop", "sunset"}:
+            for i in range(12):
+                px = (i * 167 + phase * (5 + i % 4)) % w
+                py = (i * 83 + 30) % max(1, int(h * .72))
+                r = 3 + i % 5
+                alpha = int(28 + 35 * (0.5 + 0.5 * math.sin(phase + i)))
+                draw.ellipse((px-r, py-r, px+r, py+r), fill=(255, 213, 139, alpha))
+        if scene == "aurora" or scene in {"space", "bar", "cafe", "rooftop", "sunset"}:
+            im = Image.alpha_composite(im.convert("RGBA"), overlay).convert("RGB")
+        return im
+
+    def show_frame(self, raw, w, h):
+        data = GLib.Bytes.new(raw)
+        texture = Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8, data, w * 3)
+        self.preview.set_paintable(texture)
+        self.placeholder.set_visible(False)
+
+    def camera_error(self, error):
+        if error:
+            next_device = self.device_dropdown.get_selected() + 1
+            if next_device - 1 < len(self.devices):
+                self.device_dropdown.set_selected(next_device)
+                return GLib.SOURCE_REMOVE
+            self.camera_status.set_text(_("Camera could not start") + ": " + error)
+            self.placeholder.set_visible(True)
+        else:
+            self.camera_status.set_text("")
+        return GLib.SOURCE_REMOVE
+
+    def stop_camera(self):
+        worker, self.worker = self.worker, None
+        if worker:
+            worker.stop()
+        self.preview.set_paintable(None)
+        self.placeholder.set_visible(True)
+
+    def effect_selected(self, button, key):
+        if button.get_active():
+            self.effect = key
+            for _, other, _ in EFFECTS:
+                if other != key and self.effect_buttons[other].get_active():
+                    self.effect_buttons[other].set_active(False)
+
+    def scene_selected(self, button, key):
+        if button.get_active():
+            self.scene = key
+            for _, other, _ in SCENES:
+                if other != key and self.scene_buttons[other].get_active():
+                    self.scene_buttons[other].set_active(False)
+
+    def toggle_mirror(self, button):
+        self.mirror = button.get_active()
+
+    def toggle_pause(self, *_):
+        self.paused = not self.paused
+        self.pause_button.set_label("▶" if self.paused else "Ⅱ")
+        if self.paused:
+            self.preview.set_paintable(None)
+            self.placeholder.set_visible(True)
+            self.virtual_status.set_text(_("Camera is paused"))
+        elif self.latest_frame:
+            raw, w, h = self.latest_frame
+            self.show_frame(self.process_frame(raw, w, h), w, h)
+            self.virtual_status.set_text(_("Virtual camera is live") if self.virtual else _("Select GnoMojo Camera in your video-call app."))
+
+    def choose_background(self, *_):
+        dialog = Gtk.FileChooserNative.new(_("Choose an image"), self.window, Gtk.FileChooserAction.OPEN, _("Choose image…"), _("Cancel"))
+        filt = Gtk.FileFilter()
+        filt.set_name(_("All images"))
+        for mime in ("image/png", "image/jpeg", "image/webp", "image/bmp"):
+            filt.add_mime_type(mime)
+        dialog.add_filter(filt)
+        dialog.connect("response", self.background_chosen)
+        dialog.show()
+
+    def background_chosen(self, dialog, response):
+        if response == Gtk.ResponseType.ACCEPT:
+            self.custom_background = dialog.get_file().get_path()
+            self.scene = "custom"
+            for _, key, _ in SCENES:
+                self.scene_buttons[key].set_active(False)
+        dialog.destroy()
+
+    def toggle_virtual(self, *_):
+        if self.virtual:
+            self.stop_virtual()
+            return
+        device = os.environ.get("GNOMOJO_VIRTUAL_DEVICE", "/dev/video10")
+        if not os.path.exists(device) or not os.access(device, os.W_OK):
+            self.virtual_status.set_text(_("Virtual camera needs v4l2loopback and GStreamer v4l2sink. See README.md."))
+            return
+        if not Gst.ElementFactory.find("v4l2sink"):
+            self.virtual_status.set_text(_("Virtual camera needs v4l2loopback and GStreamer v4l2sink. See README.md."))
+            return
+        try:
+            self.virtual = Gst.parse_launch(f'appsrc name=framesrc is-live=true format=time do-timestamp=true caps="video/x-raw,format=RGB,width=640,height=480,framerate=30/1" ! videoconvert ! v4l2sink device="{device}" sync=false')
+            self.virtual_src = self.virtual.get_by_name("framesrc")
+            self.virtual.set_state(Gst.State.PLAYING)
+            self.virtual_button.set_label(_("Stop"))
+            self.virtual_status.set_text(_("Virtual camera is live"))
+        except Exception:
+            self.virtual = None
+            self.virtual_status.set_text(_("Virtual camera needs v4l2loopback and GStreamer v4l2sink. See README.md."))
+
+    def push_virtual_frame(self, raw, w, h):
+        if not self.virtual or w != 640 or h != 480 or self.paused:
+            return
+        buf = Gst.Buffer.new_allocate(None, len(raw), None)
+        buf.fill(0, raw)
+        buf.duration = Gst.SECOND // 30
+        self.virtual_src.emit("push-buffer", buf)
+
+    def stop_virtual(self):
+        if self.virtual:
+            self.virtual.set_state(Gst.State.NULL)
+            self.virtual = None
+        self.virtual_button.set_label(_("Start"))
+        self.virtual_status.set_text(_("Virtual camera stopped"))
+
+    def setup_indicator(self):
+        if AppIndicator is None:
+            self.minimize_button.set_tooltip_text(_("Status icon requires Ayatana AppIndicator3."))
+            return
+        try:
+            self.indicator = AppIndicator.Indicator.new(APP_ID, "camera-web", AppIndicator.IndicatorCategory.APPLICATION_STATUS)
+            self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+            menu = Gtk.Menu()
+            for label, callback in ((_("Open GnoMojo"), self.restore), (_("Pause camera"), self.toggle_pause), (_("Quit"), self.quit_app)):
+                item = Gtk.MenuItem.new_with_label(label)
+                item.connect("activate", callback)
+                menu.append(item)
+            menu.show_all()
+            self.indicator.set_menu(menu)
+        except Exception:
+            self.indicator = None
+
+    def minimize(self):
+        if self.indicator:
+            self.window.set_visible(False)
+        else:
+            self.window.minimize()
+
+    def restore(self, *_):
+        self.window.set_visible(True)
+        self.window.present()
+
+    def on_close(self, *_):
+        self.window.set_visible(False)
+        return True
+
+    def quit_app(self, *_):
+        if self.worker:
+            self.stop_camera()
+        if self.virtual:
+            self.stop_virtual()
+        self.quit()
+
+    def do_shutdown(self):
+        if self.worker:
+            self.stop_camera()
+        if self.virtual:
+            self.stop_virtual()
+        Gtk.Application.do_shutdown(self)
+
+
+if __name__ == "__main__":
+    app = GnoMojo()
+    raise SystemExit(app.run(None))
