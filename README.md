@@ -14,8 +14,8 @@ These are direct screenshots of the GTK application. The camera preview is inten
 
 - Starts the first available camera automatically and keeps manual camera selection available.
 - Image effects: monochrome, neon, pixel art, warm tone, fisheye, thermal, comic, glitch, kaleidoscope, halo, VHS, prism, dream glow, night vision, pop art, animated rainbow, underwater caustics, Matrix rain, a swirling dream portal, and party strobe.
-- Face-tracked AR lenses with generated 3D transparent overlays: puppy, cat, alien, glam glasses, royal crown, and floating hearts.
-- Realistic generated scene artwork: office, beach, cocktail bar, café, rooftop, sunset lounge, aurora landscape, space station, forest, and lavender field.
+- Face-tracked AR lenses with generated 3D transparent overlays: puppy, cat, alien, glam glasses, taped-bridge nerd glasses, royal crown, and floating hearts.
+- Realistic generated scene artwork: office, beach, cocktail bar, café, rooftop, sunset lounge, aurora landscape, space station, electronics-filled nerd workshop, forest, and lavender field.
 - Animated details: aurora ribbons and drifting stars in the aurora scene, moving bokeh in warm scenes, floating hearts, and animated glitch scan lines.
 - Swedish localization with English as the fallback language.
 - Optional system status icon. GNOME Shell requires the AppIndicator and KStatusNotifierItem Support extension to display legacy tray icons.

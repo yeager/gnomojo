@@ -1,5 +1,5 @@
 Name:           gnomojo
-Version:        1.0.5
+Version:        1.0.6
 Release:        1%{?dist}
 Summary:        Playful GTK camera studio for GNOME
 License:        MIT and Apache-2.0 and BSD-3-Clause
@@ -38,6 +38,9 @@ rm -rf %{buildroot}/usr/share/doc/gnomojo
 /usr/share/icons/hicolor/scalable/apps/com.github.yeager.GnoMojo.svg
 
 %changelog
+* Thu Nov 19 2026 Yeager <yeager@users.noreply.github.com> - 1.0.6-1
+- Add nerd workshop background and taped-bridge nerd glasses face lens
+
 * Thu Nov 19 2026 Yeager <yeager@users.noreply.github.com> - 1.0.5-1
 - Add a dedicated aurora background and raise the puppy lens muzzle alignment
 

@@ -67,6 +67,7 @@ EFFECTS = [
     (_("PARTY STROBE"), "strobe", "org.gnome.SoundRecorder-symbolic"),
     (_("PUPPY LENS"), "puppy", "puppy"), (_("CAT LENS"), "cat", "cat"),
     (_("ALIEN LENS"), "alien", "alien"), (_("GLAM GLASSES"), "glasses", "glasses"),
+    (_("NERD GLASSES"), "nerd-glasses", "nerd-glasses"),
     (_("ROYAL CROWN"), "crown", "crown"), (_("HEART CLOUD"), "hearts", "hearts"),
 ]
 SCENES = [
@@ -76,10 +77,11 @@ SCENES = [
     (_("SUNSET"), "sunset", "sunset"), (_("SPACE"), "space", "space"),
     (_("AURORA"), "aurora", "aurora"), (_("FOREST"), "forest", "forest"),
     (_("LAVENDER"), "lavender", "lavender"),
+    (_("NERD WORKSHOP"), "nerd", "nerd"),
 ]
 
 LENS_FILES = {key: os.path.join(ROOT, "assets", "lenses", f"{key}.png")
-              for key in ("puppy", "cat", "alien", "glasses", "crown", "hearts")}
+              for key in ("puppy", "cat", "alien", "glasses", "nerd-glasses", "crown", "hearts")}
 FACE_MODEL = os.path.join(ROOT, "assets", "faces", "face_detection_yunet_2023mar.onnx")
 SEGMENTATION_MODEL = os.path.join(ROOT, "assets", "segmentation", "selfie_segmentation.tflite")
 
@@ -682,7 +684,7 @@ class GnoMojo(Gtk.Application):
                     y = cy + math.sin(angle) * h
                     draw.line((cx, cy, x, y), fill=(*colors[(i+beat) % 4], 40), width=max(2, w//140))
                 im = Image.alpha_composite(im.convert("RGBA"), overlay).convert("RGB")
-            elif self.effect in {"puppy", "cat", "alien", "glasses", "crown", "hearts"}:
+            elif self.effect in {"puppy", "cat", "alien", "glasses", "nerd-glasses", "crown", "hearts"}:
                 im = self.apply_face_lens(im)
             if self.scene == "custom" and self.custom_background:
                 bg = ImageOps.fit(Image.open(self.custom_background).convert("RGB"), im.size,
@@ -690,7 +692,7 @@ class GnoMojo(Gtk.Application):
                 im = self.replace_background(im, bg)
             elif self.scene != "none":
                 im = self.decorate_scene(im)
-            elif self.effect not in {"puppy", "cat", "alien", "glasses", "crown", "hearts"}:
+            elif self.effect not in {"puppy", "cat", "alien", "glasses", "nerd-glasses", "crown", "hearts"}:
                 self.set_effect_status("")
             return im.tobytes()
         except Exception as exc:
@@ -750,8 +752,9 @@ class GnoMojo(Gtk.Application):
             # Lift both animal muzzles so their noses land over the user's nose.
             offset = .25
             pos = (int(cx - target_w / 2), int(y - fh * offset))
-        elif self.effect in {"alien", "glasses"}:
-            target_w = int(fw * (1.50 if self.effect == "alien" else 1.42))
+        elif self.effect in {"alien", "glasses", "nerd-glasses"}:
+            lens_scale = {"alien": 1.50, "glasses": 1.42, "nerd-glasses": 1.48}[self.effect]
+            target_w = int(fw * lens_scale)
             target_h = int(target_w / aspect)
             if len(face) >= 8:
                 eyes_x = (float(face[4]) + float(face[6])) / 2
