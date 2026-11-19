@@ -1,0 +1,1 @@
+The bundled selfie_segmentation.tflite is Google's MediaPipe Selfie Segmentation model. It creates the person mask used for replacing the camera background. The model card describes 256×256 RGB input and is licensed Apache 2.0: https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Selfie%20Segmentation.pdf . License text is included here.
