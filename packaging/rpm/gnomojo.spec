@@ -1,8 +1,8 @@
 Name:           gnomojo
-Version:        1.0.1
+Version:        1.0.2
 Release:        1%{?dist}
 Summary:        Playful GTK camera studio for GNOME
-License:        MIT and BSD-3-Clause
+License:        MIT and Apache-2.0 and BSD-3-Clause
 BuildArch:      noarch
 Source0:        gnomojo-%{version}.tar.gz
 
@@ -38,6 +38,10 @@ rm -rf %{buildroot}/usr/share/doc/gnomojo
 /usr/share/icons/hicolor/scalable/apps/com.github.yeager.GnoMojo.svg
 
 %changelog
+* Thu Nov 19 2026 Yeager <yeager@users.noreply.github.com> - 1.0.2-1
+- Replace camera backgrounds with a bundled selfie segmentation model
+- Fix face lens alignment, effect toggles, and virtual camera status
+
 * Thu Nov 19 2026 Yeager <yeager@users.noreply.github.com> - 1.0.1-1
 - Fix lens detection when OpenCV wheels omit cascade data
 - Add Debian and RPM packages
