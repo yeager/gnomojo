@@ -41,17 +41,17 @@ Then start the app:
 ./run.sh
 ```
 
-The face lenses use OpenCV 4 and the bundled Haar face cascade, so the detector data is available even when a Python OpenCV wheel omits it. Without OpenCV, the regular image effects still work.
+The face lenses use the bundled YuNet face and eye landmark model. The background replacement uses Google's bundled MediaPipe selfie-segmentation model to cut out the person before compositing a scene. Both models run locally; no camera frames are uploaded. Their licenses and attribution are included beside the model files. OpenCV 4 is required for these features.
 
 ## Virtual camera
 
-Install `v4l2loopback-dkms`, then create `/dev/video10` once:
+Install `v4l2loopback-dkms`. Press **Start** in GnoMojo; if the module is available, the app asks for permission to create `/dev/video10`. Then select **GnoMojo Camera** in the other app. If your desktop has no Polkit authentication agent, create the device from a terminal:
 
 ```sh
 ./setup-virtual-camera.sh
 ```
 
-This script uses `sudo modprobe`. In GnoMojo, start **Virtual camera**, then select **GnoMojo Camera** in the other app. Secure Boot may require signing the kernel module.
+The setup script uses `sudo modprobe`. Secure Boot may require signing the kernel module. GnoMojo reports missing devices and pipeline errors in the app instead of silently claiming the virtual camera is live.
 
 ## Install
 
