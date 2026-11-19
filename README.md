@@ -13,7 +13,7 @@ These are direct screenshots of the GTK application. The camera preview is inten
 ## Features
 
 - Starts the first available camera automatically and keeps manual camera selection available.
-- Image effects: monochrome, neon, pixel art, warm tone, fisheye, thermal, comic, glitch, kaleidoscope, and halo.
+- Image effects: monochrome, neon, pixel art, warm tone, fisheye, thermal, comic, glitch, kaleidoscope, halo, VHS, prism, dream glow, night vision, pop art, and animated rainbow.
 - Face-tracked AR lenses with generated 3D transparent overlays: puppy, cat, alien, glam glasses, royal crown, and floating hearts.
 - Realistic generated scene artwork: office, beach, cocktail bar, café, rooftop, sunset lounge, space station, forest, and lavender field.
 - Animated details: aurora ribbons and drifting stars in the aurora scene, moving bokeh in warm scenes, floating hearts, and animated glitch scan lines.
@@ -21,7 +21,7 @@ These are direct screenshots of the GTK application. The camera preview is inten
 - Optional system status icon. GNOME Shell requires the AppIndicator and KStatusNotifierItem Support extension to display legacy tray icons.
 - Virtual camera output through GStreamer and `v4l2loopback` for browsers and conferencing apps.
 
-Background scenes are blended into the camera image. Person segmentation is not included yet, so the scenes do not cleanly cut a person out of the original background.
+Scene backgrounds replace the room behind the person using local selfie segmentation. Face accessories are aligned to detected eye landmarks, with crown and animal lenses placed higher on the face.
 
 ## Run from source
 
@@ -30,7 +30,7 @@ Requirements: Python 3, GTK 4, PyGObject, Pillow, OpenCV 4, plus GStreamer with 
 On Ubuntu or Debian, install:
 
 ```sh
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gdk-4.0 \
+sudo apt install python3-gi gir1.2-gtk-4.0 \
   gir1.2-gst-plugins-base-1.0 python3-pil python3-opencv \
   gstreamer1.0-tools gstreamer1.0-plugins-good
 ```
