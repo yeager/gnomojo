@@ -1,0 +1,43 @@
+Name:           gnomojo
+Version:        1.0.1
+Release:        1%{?dist}
+Summary:        Playful GTK camera studio for GNOME
+License:        MIT and BSD-3-Clause
+BuildArch:      noarch
+Source0:        gnomojo-%{version}.tar.gz
+
+Requires:       python3
+Requires:       python3-gobject
+Requires:       gtk4
+Requires:       gstreamer1
+Requires:       gstreamer1-plugins-base
+Requires:       gstreamer1-plugins-good
+Requires:       python3-pillow
+Requires:       python3-opencv
+
+%description
+GnoMojo adds live image effects, face-tracked lenses, generated scene art,
+Swedish localization, and optional GStreamer virtual camera output.
+
+%prep
+%autosetup -n gnomojo
+
+%build
+
+%install
+mkdir -p %{buildroot}
+cp -a . %{buildroot}/
+rm -rf %{buildroot}/usr/share/doc/gnomojo
+
+%files
+%license usr/share/doc/gnomojo/LICENSE
+%doc usr/share/doc/gnomojo/README.md
+/usr/bin/gnomojo
+/usr/lib/gnomojo
+/usr/share/applications/com.github.yeager.GnoMojo.desktop
+/usr/share/icons/hicolor/scalable/apps/com.github.yeager.GnoMojo.svg
+
+%changelog
+* Thu Nov 19 2026 Yeager <yeager@users.noreply.github.com> - 1.0.1-1
+- Fix lens detection when OpenCV wheels omit cascade data
+- Add Debian and RPM packages
