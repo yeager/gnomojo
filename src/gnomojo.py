@@ -68,6 +68,8 @@ SCENES = [
 
 LENS_FILES = {key: os.path.join(ROOT, "assets", "lenses", f"{key}.png")
               for key in ("puppy", "cat", "alien", "glasses", "crown", "hearts")}
+FACE_MODEL = os.path.join(ROOT, "assets", "faces", "face_detection_yunet_2023mar.onnx")
+SEGMENTATION_MODEL = os.path.join(ROOT, "assets", "segmentation", "selfie_segmentation.tflite")
 SCENE_FILES = {key: os.path.join(ROOT, "assets", "backgrounds", f"{filename}.jpg")
                for _, key, filename in SCENES if filename}
 SCENE_THUMBNAILS = {key: os.path.join(ROOT, "assets", "backgrounds", "thumbs", f"{filename}.jpg")
@@ -142,10 +144,17 @@ class GnoMojo(Gtk.Application):
         self.virtual = None
         self.latest_frame = None
         self.indicator = None
+        self.virtual_bus = None
         self.minimize_requested = False
         self._face_cascade = None
         self._face_detection_attempted = False
+        self._face_detector = None
+        self._face_detector_size = None
         self._lens_assets = {}
+        self._segmentation_net = None
+        self._segmentation_attempted = False
+        self._segmentation_mask = None
+        self._segmentation_last_run = 0.0
 
     def do_activate(self):
         if self.window:
@@ -230,6 +239,14 @@ class GnoMojo(Gtk.Application):
         self.preview_overlay = Gtk.Overlay()
         self.preview_overlay.set_child(self.preview)
         self.preview_overlay.add_overlay(self.placeholder)
+        self.effect_status = Gtk.Label(label="")
+        self.effect_status.set_halign(Gtk.Align.START)
+        self.effect_status.set_valign(Gtk.Align.END)
+        self.effect_status.set_margin_start(14)
+        self.effect_status.set_margin_bottom(14)
+        self.effect_status.add_css_class("effect-status")
+        self.effect_status.set_visible(False)
+        self.preview_overlay.add_overlay(self.effect_status)
         self.preview_overlay.add_css_class("preview-frame")
         preview_column.append(self.preview_overlay)
 
@@ -274,6 +291,7 @@ class GnoMojo(Gtk.Application):
             b = Gtk.ToggleButton()
             b.set_child(self.tile(icon_name, name, key, LENS_THUMBNAILS.get(key)))
             b.add_css_class("effect-tile")
+            b.set_size_request(96, 92)
             b.set_active(key == self.effect)
             b.connect("toggled", self.effect_selected, key)
             effects_grid.attach(b, i % 3, i // 3, 1, 1)
@@ -288,6 +306,7 @@ class GnoMojo(Gtk.Application):
             thumbnail = SCENE_THUMBNAILS.get(key)
             b.set_child(self.tile(image_key, name, key, thumbnail))
             b.add_css_class("scene-tile")
+            b.set_size_request(96, 92)
             b.set_active(key == self.scene)
             b.connect("toggled", self.scene_selected, key)
             scene_grid.attach(b, i % 3, i // 3, 1, 1)
@@ -329,7 +348,7 @@ class GnoMojo(Gtk.Application):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         if thumbnail and os.path.isfile(thumbnail):
             icon = Gtk.Picture.new_for_filename(thumbnail)
-            icon.set_content_fit(Gtk.ContentFit.COVER)
+            icon.set_content_fit(Gtk.ContentFit.CONTAIN)
             icon.set_size_request(64, 38)
             icon.add_css_class("tile-thumb")
             box.append(icon)
@@ -340,9 +359,12 @@ class GnoMojo(Gtk.Application):
             box.append(icon)
         title = Gtk.Label(label=name)
         title.add_css_class("tile-name")
-        title.set_wrap(True)
+        title.set_wrap(False)
+        title.set_single_line_mode(True)
         title.set_justify(Gtk.Justification.CENTER)
-        title.set_max_width_chars(15)
+        title.set_width_chars(12)
+        title.set_max_width_chars(12)
+        title.set_size_request(82, 16)
         box.append(title)
         return box
 
@@ -376,6 +398,7 @@ class GnoMojo(Gtk.Application):
         .virtual-card { background: #1e1a28; border: 1px solid #453650; border-radius: 15px; padding: 13px; margin-top: 4px; }
         .virtual-title { font-weight: 800; }
         .virtual-status { color: #a79bac; font-size: 11px; }
+        .effect-status { color: #fff; background: alpha(#171522, .88); border: 1px solid #59456d; border-radius: 10px; padding: 7px 10px; font-size: 11px; }
         """
         provider = Gtk.CssProvider()
         provider.load_from_data(css)
@@ -409,6 +432,9 @@ class GnoMojo(Gtk.Application):
         self.latest_frame = (frame, width, height)
         if self.paused:
             return GLib.SOURCE_REMOVE
+        if self.virtual and self.virtual_status.get_text() == _(
+                "Virtual camera is ready; waiting for a camera frame."):
+            self.virtual_status.set_text(_("Virtual camera is live"))
         output = self.process_frame(frame, width, height)
         self.show_frame(output, width, height)
         if self.virtual:
@@ -492,74 +518,82 @@ class GnoMojo(Gtk.Application):
             elif self.effect in {"puppy", "cat", "alien", "glasses", "crown", "hearts"}:
                 im = self.apply_face_lens(im)
             if self.scene == "custom" and self.custom_background:
-                bg = Image.open(self.custom_background).convert("RGB").resize(im.size)
-                im = Image.blend(bg, im, .55)
+                bg = ImageOps.fit(Image.open(self.custom_background).convert("RGB"), im.size,
+                                  method=Image.Resampling.LANCZOS)
+                im = self.replace_background(im, bg)
             elif self.scene != "none":
                 im = self.decorate_scene(im)
+            elif self.effect not in {"puppy", "cat", "alien", "glasses", "crown", "hearts"}:
+                self.set_effect_status("")
             return im.tobytes()
-        except Exception:
+        except Exception as exc:
+            print(f"GnoMojo frame processing failed: {exc}")
+            self.set_effect_status(_("Effect processing failed") + ": " + str(exc))
             return raw
 
     def apply_face_lens(self, image):
-        """Detect a face and composite a generated 3D lens asset over it."""
+        """Detect a face and place its transparent lens using detected landmarks."""
         import cv2
         import numpy as np
         from PIL import Image
 
-        if not self._face_detection_attempted:
-            self._face_detection_attempted = True
-            cascade_dir = getattr(getattr(cv2, "data", None), "haarcascades", "")
-            candidates = [os.path.join(ROOT, "assets", "cascades",
-                                       "haarcascade_frontalface_default.xml")]
-            candidates.append(os.path.join(ROOT, "assets",
-                                           "haarcascade_frontalface_default.xml"))
-            if cascade_dir:
-                candidates.append(os.path.join(cascade_dir,
-                                               "haarcascade_frontalface_default.xml"))
-            candidates += [
-                "/usr/share/opencv4/haarcascades/haarcascade_frontalface_default.xml",
-                "/usr/share/opencv/haarcascades/haarcascade_frontalface_default.xml",
-                os.path.join(os.environ.get("XDG_DATA_HOME",
-                                            os.path.expanduser("~/.local/share")),
-                             "opencv", "haarcascades",
-                             "haarcascade_frontalface_default.xml"),
-            ]
-            cascade_path = next((path for path in candidates if os.path.isfile(path)), None)
-            if cascade_path:
-                self._face_cascade = cv2.CascadeClassifier(cascade_path)
-        if self._face_cascade is None or self._face_cascade.empty():
+        h, w = image.height, image.width
+        face = None
+        if os.path.isfile(FACE_MODEL) and hasattr(cv2, "FaceDetectorYN_create"):
+            if self._face_detector is None or self._face_detector_size != (w, h):
+                self._face_detector = cv2.FaceDetectorYN_create(
+                    FACE_MODEL, "", (w, h), 0.45, 0.3, 5000)
+                self._face_detector_size = (w, h)
+            frame_bgr = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+            _, detected = self._face_detector.detect(frame_bgr)
+            if detected is not None and len(detected):
+                face = max(detected, key=lambda item: item[2] * item[3])
+        if face is None:
+            if not self._face_detection_attempted:
+                self._face_detection_attempted = True
+                cascade_path = os.path.join(ROOT, "assets", "cascades",
+                                            "haarcascade_frontalface_default.xml")
+                if os.path.isfile(cascade_path):
+                    self._face_cascade = cv2.CascadeClassifier(cascade_path)
+            if self._face_cascade is not None and not self._face_cascade.empty():
+                gray = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2GRAY)
+                faces = self._face_cascade.detectMultiScale(
+                    gray, scaleFactor=1.06, minNeighbors=3, minSize=(36, 36))
+                if len(faces):
+                    x, y, fw, fh = max(faces, key=lambda rect: rect[2] * rect[3])
+                    face = (x, y, fw, fh)
+        if face is None:
+            self.set_effect_status(_("Face not detected — face the camera"))
             return image
-
-        gray = np.asarray(image.convert("L"))
-        faces = self._face_cascade.detectMultiScale(gray, scaleFactor=1.08,
-                                                    minNeighbors=4, minSize=(48, 48))
-        if len(faces) == 0:
-            return image
-        x, y, fw, fh = max(faces, key=lambda rect: rect[2] * rect[3])
         asset_path = LENS_FILES.get(self.effect)
         if not asset_path or not os.path.isfile(asset_path):
+            self.set_effect_status(_("Lens asset is missing"))
             return image
         if self.effect not in self._lens_assets:
             self._lens_assets[self.effect] = Image.open(asset_path).convert("RGBA")
         asset = self._lens_assets[self.effect]
+        x, y, fw, fh = [float(value) for value in face[:4]]
         cx = x + fw / 2
         aspect = asset.width / asset.height
 
         if self.effect in {"puppy", "cat"}:
-            target_h = int(fh * 1.20)
+            target_h = int(fh * 1.08)
             target_w = int(target_h * aspect)
-            pos = (int(cx - target_w / 2), int(y - fh * .10))
+            pos = (int(cx - target_w / 2), int(y - fh * .12))
         elif self.effect in {"alien", "glasses"}:
-            target_w = int(fw * 1.38)
+            target_w = int(fw * (1.50 if self.effect == "alien" else 1.42))
             target_h = int(target_w / aspect)
-            # The alien eyes and glasses assets are facial overlays, so align
-            # their centers with the eye line near the upper third of a face.
-            eye_line = .19 if self.effect == "alien" else .25
-            pos = (int(cx - target_w / 2), int(y + fh * eye_line))
+            if len(face) >= 8:
+                eyes_x = (float(face[4]) + float(face[6])) / 2
+                eyes_y = (float(face[5]) + float(face[7])) / 2
+            else:
+                eyes_x, eyes_y = cx, y + fh * .37
+            anchor_y = .60 if self.effect == "alien" else .50
+            pos = (int(eyes_x - target_w / 2), int(eyes_y - target_h * anchor_y))
         elif self.effect == "crown":
-            target_w = int(fw * 1.48)
+            target_w = int(fw * 1.55)
             target_h = int(target_w / aspect)
-            pos = (int(cx - target_w / 2), int(y - fh * .50))
+            pos = (int(cx - target_w / 2), int(y + fh * .10 - target_h))
         else:  # Floating heart cloud
             target_w = int(fw * 1.18)
             target_h = int(target_w / aspect)
@@ -568,11 +602,59 @@ class GnoMojo(Gtk.Application):
 
         lens = asset.resize((target_w, target_h), Image.Resampling.LANCZOS)
         layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
-        layer.paste(lens, pos, lens)
+        layer.paste(lens, pos)
+        self.set_effect_status("")
         return Image.alpha_composite(image.convert("RGBA"), layer).convert("RGB")
 
+    def set_effect_status(self, message):
+        if not self.effect_status:
+            return
+        self.effect_status.set_text(message)
+        self.effect_status.set_visible(bool(message))
+
+    def person_mask(self, image):
+        """Run the bundled lightweight selfie segmenter and return a soft alpha mask."""
+        import cv2
+        import numpy as np
+        from PIL import Image
+
+        if not self._segmentation_attempted:
+            self._segmentation_attempted = True
+            if os.path.isfile(SEGMENTATION_MODEL):
+                self._segmentation_net = cv2.dnn.readNetFromTFLite(SEGMENTATION_MODEL)
+        if self._segmentation_net is None:
+            self.set_effect_status(_("Background segmentation model is unavailable"))
+            return None
+        now = time.monotonic()
+        if self._segmentation_mask is None or now - self._segmentation_last_run >= .10:
+            rgb = np.asarray(image.convert("RGB"))
+            blob = cv2.dnn.blobFromImage(rgb, 1.0 / 255.0, (256, 256), swapRB=False)
+            self._segmentation_net.setInput(blob)
+            prediction = np.squeeze(self._segmentation_net.forward()).astype(np.float32)
+            prediction = np.clip((prediction - .12) / .72, 0.0, 1.0)
+            prediction = cv2.GaussianBlur(prediction, (0, 0), 1.25)
+            self._segmentation_mask = cv2.resize(
+                prediction, image.size, interpolation=cv2.INTER_LINEAR)
+            self._segmentation_last_run = now
+        mask = Image.fromarray(np.uint8(np.clip(self._segmentation_mask, 0, 1) * 255), "L")
+        return mask
+
+    def replace_background(self, foreground, background):
+        """Composite a segmented person cleanly over a replacement image."""
+        from PIL import Image
+
+        mask = self.person_mask(foreground)
+        if mask is None:
+            return foreground
+        cutout = foreground.convert("RGBA")
+        cutout.putalpha(mask)
+        composite = background.convert("RGBA")
+        composite.alpha_composite(cutout)
+        self.set_effect_status("")
+        return composite.convert("RGB")
+
     def decorate_scene(self, im):
-        """Blend a generated environment scene and animate subtle light details."""
+        """Replace the camera background and animate subtle scene details."""
         from PIL import Image, ImageDraw, ImageOps
 
         scene = self.scene
@@ -584,8 +666,7 @@ class GnoMojo(Gtk.Application):
                 self._scene_cache[scene] = Image.open(path).convert("RGB")
             background = ImageOps.fit(self._scene_cache[scene], im.size,
                                       method=Image.Resampling.LANCZOS)
-            # Keep the live camera visible while letting the realistic scene read clearly.
-            im = Image.blend(background, im, .55)
+            im = self.replace_background(im, background)
 
         w, h = im.size
         phase = time.monotonic()
@@ -647,16 +728,26 @@ class GnoMojo(Gtk.Application):
     def effect_selected(self, button, key):
         if button.get_active():
             self.effect = key
+            self.set_effect_status("")
             for _, other, _ in EFFECTS:
                 if other != key and self.effect_buttons[other].get_active():
                     self.effect_buttons[other].set_active(False)
+        elif self.effect == key:
+            self.effect = "none"
+            if key != "none" and not self.effect_buttons["none"].get_active():
+                self.effect_buttons["none"].set_active(True)
 
     def scene_selected(self, button, key):
         if button.get_active():
             self.scene = key
+            self.set_effect_status("")
             for _, other, _ in SCENES:
                 if other != key and self.scene_buttons[other].get_active():
                     self.scene_buttons[other].set_active(False)
+        elif self.scene == key:
+            self.scene = "none"
+            if key != "none" and not self.scene_buttons["none"].get_active():
+                self.scene_buttons["none"].set_active(True)
 
     def toggle_mirror(self, button):
         self.mirror = button.get_active()
@@ -696,21 +787,94 @@ class GnoMojo(Gtk.Application):
             self.stop_virtual()
             return
         device = os.environ.get("GNOMOJO_VIRTUAL_DEVICE", "/dev/video10")
-        if not os.path.exists(device) or not os.access(device, os.W_OK):
-            self.virtual_status.set_text(_("Virtual camera needs v4l2loopback and GStreamer v4l2sink. See README.md."))
-            return
         if not Gst.ElementFactory.find("v4l2sink"):
             self.virtual_status.set_text(_("Virtual camera needs v4l2loopback and GStreamer v4l2sink. See README.md."))
             return
+        if not os.path.exists(device):
+            self.virtual_button.set_sensitive(False)
+            self.virtual_button.set_label(_("Loading…"))
+            self.virtual_status.set_text(_("Requesting permission to create the virtual camera…"))
+            threading.Thread(target=self.request_virtual_device, args=(device,), daemon=True).start()
+            return
+        if not os.access(device, os.W_OK):
+            self.virtual_status.set_text(_("No permission to write to virtual camera device") + ": " + device)
+            return
+        self.start_virtual_output(device)
+
+    def request_virtual_device(self, device):
+        """Ask Polkit to load v4l2loopback after the user explicitly starts output."""
+        device_index = device.rsplit("video", 1)[-1]
+        pkexec = shutil.which("pkexec")
+        modprobe = shutil.which("modprobe") or "/usr/sbin/modprobe"
+        if not pkexec or not os.path.exists(modprobe):
+            GLib.idle_add(self.finish_virtual_device, device,
+                          _("Install v4l2loopback, then retry virtual camera."))
+            return
         try:
-            self.virtual = Gst.parse_launch(f'appsrc name=framesrc is-live=true format=time do-timestamp=true caps="video/x-raw,format=RGB,width=640,height=480,framerate=30/1" ! videoconvert ! v4l2sink device="{device}" sync=false')
-            self.virtual_src = self.virtual.get_by_name("framesrc")
-            self.virtual.set_state(Gst.State.PLAYING)
+            proc = subprocess.run(
+                [pkexec, modprobe, "v4l2loopback", "devices=1",
+                 f"video_nr={device_index}", "card_label=GnoMojo Camera",
+                 "exclusive_caps=1"], capture_output=True, text=True, timeout=45)
+            if proc.returncode:
+                detail = (proc.stderr or proc.stdout).strip()
+                GLib.idle_add(self.finish_virtual_device, device,
+                              detail or _("Permission was not granted to load v4l2loopback."))
+                return
+            for _attempt in range(30):
+                if os.path.exists(device):
+                    break
+                time.sleep(.1)
+            GLib.idle_add(self.finish_virtual_device, device, "")
+        except Exception as exc:
+            GLib.idle_add(self.finish_virtual_device, device, str(exc))
+
+    def finish_virtual_device(self, device, error):
+        self.virtual_button.set_sensitive(True)
+        self.virtual_button.set_label(_("Start"))
+        if error:
+            self.virtual_status.set_text(_("Virtual camera could not start") + ": " + error)
+            return GLib.SOURCE_REMOVE
+        if not os.path.exists(device):
+            self.virtual_status.set_text(_("Virtual camera device was not created") + ": " + device)
+            return GLib.SOURCE_REMOVE
+        if not os.access(device, os.W_OK):
+            self.virtual_status.set_text(_("No permission to write to virtual camera device") + ": " + device)
+            return GLib.SOURCE_REMOVE
+        self.start_virtual_output(device)
+        return GLib.SOURCE_REMOVE
+
+    def start_virtual_output(self, device):
+        try:
+            pipeline = Gst.parse_launch(
+                f'appsrc name=framesrc is-live=true format=time do-timestamp=true '
+                f'caps="video/x-raw,format=RGB,width=640,height=480,framerate=30/1" '
+                f'! videoconvert ! v4l2sink device="{device}" sync=false')
+            self.virtual_src = pipeline.get_by_name("framesrc")
+            self.virtual_bus = pipeline.get_bus()
+            self.virtual_bus.add_signal_watch()
+            self.virtual_bus.connect("message::error", self.virtual_output_error)
+            result = pipeline.set_state(Gst.State.PLAYING)
+            if result == Gst.StateChangeReturn.FAILURE:
+                raise RuntimeError(_("GStreamer rejected the virtual camera pipeline"))
+            self.virtual = pipeline
             self.virtual_button.set_label(_("Stop"))
-            self.virtual_status.set_text(_("Virtual camera is live"))
-        except Exception:
+            self.virtual_status.set_text(
+                _("Virtual camera is live") if self.latest_frame else
+                _("Virtual camera is ready; waiting for a camera frame."))
+        except Exception as exc:
             self.virtual = None
-            self.virtual_status.set_text(_("Virtual camera needs v4l2loopback and GStreamer v4l2sink. See README.md."))
+            self.virtual_status.set_text(_("Virtual camera could not start") + ": " + str(exc))
+
+    def virtual_output_error(self, _bus, message):
+        error, debug = message.parse_error()
+        if self.virtual:
+            self.virtual.set_state(Gst.State.NULL)
+            self.virtual = None
+        if self.virtual_bus:
+            self.virtual_bus.remove_signal_watch()
+            self.virtual_bus = None
+        self.virtual_button.set_label(_("Start"))
+        self.virtual_status.set_text(_("Virtual camera could not start") + ": " + error.message)
 
     def push_virtual_frame(self, raw, w, h):
         if not self.virtual or w != 640 or h != 480 or self.paused:
@@ -724,6 +888,9 @@ class GnoMojo(Gtk.Application):
         if self.virtual:
             self.virtual.set_state(Gst.State.NULL)
             self.virtual = None
+        if self.virtual_bus:
+            self.virtual_bus.remove_signal_watch()
+            self.virtual_bus = None
         self.virtual_button.set_label(_("Start"))
         self.virtual_status.set_text(_("Virtual camera stopped"))
 
