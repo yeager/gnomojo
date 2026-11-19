@@ -179,6 +179,13 @@ class GnoMojo(Gtk.Application):
         self.paused = False
         self.virtual = None
         self.latest_frame = None
+        self.latest_processed_frame = None
+        self.pending_capture = None
+        self.capture_dialog = None
+        self.video_writer = None
+        self.video_path = None
+        self.recording_started = None
+        self.recording_timer = None
         self.indicator = None
         self.virtual_bus = None
         self.minimize_requested = False
@@ -307,6 +314,23 @@ class GnoMojo(Gtk.Application):
         controls.append(self.pause_button)
         preview_column.append(controls)
 
+        capture_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        capture_controls.add_css_class("capture-controls")
+        self.photo_button = Gtk.Button(label=_("Take photo"))
+        self.photo_button.add_css_class("capture-button")
+        self.photo_button.connect("clicked", self.take_photo)
+        capture_controls.append(self.photo_button)
+        self.record_button = Gtk.Button(label=_("Record video"))
+        self.record_button.add_css_class("record-button")
+        self.record_button.connect("clicked", self.toggle_recording)
+        capture_controls.append(self.record_button)
+        self.capture_status = Gtk.Label(label="")
+        self.capture_status.set_xalign(0)
+        self.capture_status.set_hexpand(True)
+        self.capture_status.add_css_class("capture-status")
+        capture_controls.append(self.capture_status)
+        preview_column.append(capture_controls)
+
         sidebar_scroll = Gtk.ScrolledWindow()
         sidebar_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sidebar_scroll.set_size_request(370, -1)
@@ -420,6 +444,10 @@ class GnoMojo(Gtk.Application):
         .placeholder-title { color: #eee5f9; font-weight: 800; letter-spacing: 2px; }
         .placeholder-note { color: #aaa0b6; }
         .camera-controls { background: #1b1824; border: 1px solid #302b39; border-radius: 14px; padding: 9px; }
+        .capture-controls { background: #1b1824; border: 1px solid #302b39; border-radius: 14px; padding: 9px; }
+        .capture-button, .record-button { color: #f5f1fc; background: #33283f; border: 1px solid #584268; border-radius: 11px; min-height: 40px; padding: 0 14px; font-weight: 700; }
+        .record-button { background: #542936; border-color: #874254; }
+        .capture-status { color: #b9adca; font-size: 11px; }
         .device-select { min-height: 40px; }
         .sidebar { padding: 4px 0; }
         .sidebar-scroll, .sidebar-scroll viewport { background: #11101a; border: none; }
@@ -472,10 +500,127 @@ class GnoMojo(Gtk.Application):
                 "Virtual camera is ready; waiting for a camera frame."):
             self.virtual_status.set_text(_("Virtual camera is live"))
         output = self.process_frame(frame, width, height)
+        self.latest_processed_frame = (output, width, height)
         self.show_frame(output, width, height)
+        self.write_recorded_frame(output, width, height)
         if self.virtual:
             self.push_virtual_frame(output, width, height)
         return GLib.SOURCE_REMOVE
+
+    def capture_directory(self):
+        pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
+        path = os.path.join(pictures or os.path.expanduser("~/Pictures"), "GnoMojo")
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def capture_dialog_for(self, title, filename, mime_type, response_handler):
+        dialog = Gtk.FileChooserNative.new(
+            title, self.window, Gtk.FileChooserAction.SAVE, _("Save"), _("Cancel"))
+        dialog.set_current_name(filename)
+        dialog.set_current_folder(Gio.File.new_for_path(self.capture_directory()))
+        file_filter = Gtk.FileFilter()
+        file_filter.set_name(mime_type)
+        file_filter.add_mime_type(mime_type)
+        dialog.add_filter(file_filter)
+        dialog.connect("response", response_handler)
+        self.capture_dialog = dialog
+        dialog.show()
+
+    def take_photo(self, *_):
+        if not self.latest_processed_frame:
+            self.capture_status.set_text(_("Wait for a camera frame before taking a photo."))
+            return
+        self.pending_capture = self.latest_processed_frame
+        filename = time.strftime("GnoMojo-%Y%m%d-%H%M%S.jpg")
+        self.capture_dialog_for(
+            _("Save photo"), filename, "image/jpeg", self.photo_chosen)
+
+    def photo_chosen(self, dialog, response):
+        try:
+            if response == Gtk.ResponseType.ACCEPT:
+                from PIL import Image
+
+                path = dialog.get_file().get_path()
+                raw, width, height = self.pending_capture
+                Image.frombytes("RGB", (width, height), raw).save(path, "JPEG", quality=95)
+                self.capture_status.set_text(_("Photo saved: %s") % os.path.basename(path))
+        except Exception as exc:
+            self.capture_status.set_text(_("Could not save photo: %s") % str(exc))
+        finally:
+            self.pending_capture = None
+            self.capture_dialog = None
+            dialog.destroy()
+
+    def toggle_recording(self, *_):
+        if self.video_writer:
+            self.stop_recording()
+            return
+        if not self.latest_processed_frame:
+            self.capture_status.set_text(_("Wait for a camera frame before recording."))
+            return
+        filename = time.strftime("GnoMojo-%Y%m%d-%H%M%S.mp4")
+        self.capture_dialog_for(
+            _("Save video"), filename, "video/mp4", self.video_chosen)
+
+    def video_chosen(self, dialog, response):
+        try:
+            if response != Gtk.ResponseType.ACCEPT:
+                return
+            path = dialog.get_file().get_path()
+            _, width, height = self.latest_processed_frame
+            import cv2
+
+            writer = cv2.VideoWriter(
+                path, cv2.VideoWriter_fourcc(*"mp4v"), 30.0, (width, height))
+            if not writer.isOpened():
+                writer.release()
+                self.capture_status.set_text(_("Could not start video recording."))
+                return
+            self.video_writer = writer
+            self.video_path = path
+            self.recording_started = time.monotonic()
+            self.record_button.set_label(_("Stop recording"))
+            self.capture_status.set_text(_("Recording: 00:00"))
+            self.recording_timer = GLib.timeout_add_seconds(1, self.update_recording_status)
+        except Exception as exc:
+            self.capture_status.set_text(_("Could not start video recording: %s") % str(exc))
+        finally:
+            self.capture_dialog = None
+            dialog.destroy()
+
+    def write_recorded_frame(self, raw, width, height):
+        if not self.video_writer:
+            return
+        try:
+            import cv2
+            import numpy as np
+
+            frame = np.frombuffer(raw, dtype=np.uint8).reshape((height, width, 3))
+            self.video_writer.write(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+        except Exception as exc:
+            self.stop_recording()
+            self.capture_status.set_text(_("Video recording failed: %s") % str(exc))
+
+    def update_recording_status(self):
+        if not self.video_writer:
+            self.recording_timer = None
+            return GLib.SOURCE_REMOVE
+        elapsed = int(time.monotonic() - self.recording_started)
+        self.capture_status.set_text(_("Recording: %s") % time.strftime("%M:%S", time.gmtime(elapsed)))
+        return GLib.SOURCE_CONTINUE
+
+    def stop_recording(self):
+        if not self.video_writer:
+            return
+        writer, self.video_writer = self.video_writer, None
+        writer.release()
+        path, self.video_path = self.video_path, None
+        self.recording_started = None
+        if self.recording_timer:
+            GLib.source_remove(self.recording_timer)
+            self.recording_timer = None
+        self.record_button.set_label(_("Record video"))
+        self.capture_status.set_text(_("Video saved: %s") % os.path.basename(path))
 
     def process_frame(self, raw, w, h):
         # Pillow handles artistic transforms; OpenCV is used for face-tracked lenses.
@@ -893,9 +1038,12 @@ class GnoMojo(Gtk.Application):
         return GLib.SOURCE_REMOVE
 
     def stop_camera(self):
+        self.stop_recording()
         worker, self.worker = self.worker, None
         if worker:
             worker.stop()
+        self.latest_frame = None
+        self.latest_processed_frame = None
         self.preview.set_paintable(None)
         self.placeholder.set_visible(True)
 
@@ -930,12 +1078,15 @@ class GnoMojo(Gtk.Application):
         self.paused = not self.paused
         self.pause_button.set_label("▶" if self.paused else "Ⅱ")
         if self.paused:
+            self.stop_recording()
             self.preview.set_paintable(None)
             self.placeholder.set_visible(True)
             self.virtual_status.set_text(_("Camera is paused"))
         elif self.latest_frame:
             raw, w, h = self.latest_frame
-            self.show_frame(self.process_frame(raw, w, h), w, h)
+            output = self.process_frame(raw, w, h)
+            self.latest_processed_frame = (output, w, h)
+            self.show_frame(output, w, h)
             self.virtual_status.set_text(_("Virtual camera is live") if self.virtual else _("Select GnoMojo Camera in your video-call app."))
 
     def choose_background(self, *_):
