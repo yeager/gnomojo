@@ -74,7 +74,7 @@ SCENES = [
     (_("BEACH"), "beach", "beach"), (_("BAR"), "bar", "bar"),
     (_("CAFE"), "cafe", "cafe"), (_("ROOFTOP"), "rooftop", "rooftop"),
     (_("SUNSET"), "sunset", "sunset"), (_("SPACE"), "space", "space"),
-    (_("AURORA"), "aurora", "space"), (_("FOREST"), "forest", "forest"),
+    (_("AURORA"), "aurora", "aurora"), (_("FOREST"), "forest", "forest"),
     (_("LAVENDER"), "lavender", "lavender"),
 ]
 
@@ -747,7 +747,8 @@ class GnoMojo(Gtk.Application):
         if self.effect in {"puppy", "cat"}:
             target_h = int(fh * (1.03 if self.effect == "puppy" else 1.05))
             target_w = int(target_h * aspect)
-            offset = .14 if self.effect == "puppy" else .17
+            # Lift both animal muzzles so their noses land over the user's nose.
+            offset = .25
             pos = (int(cx - target_w / 2), int(y - fh * offset))
         elif self.effect in {"alien", "glasses"}:
             target_w = int(fw * (1.50 if self.effect == "alien" else 1.42))
