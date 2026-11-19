@@ -13,7 +13,7 @@ These are direct screenshots of the GTK application. The camera preview is inten
 ## Features
 
 - Starts the first available camera automatically and keeps manual camera selection available.
-- Image effects: monochrome, neon, pixel art, warm tone, fisheye, thermal, comic, glitch, kaleidoscope, halo, VHS, prism, dream glow, night vision, pop art, and animated rainbow.
+- Image effects: monochrome, neon, pixel art, warm tone, fisheye, thermal, comic, glitch, kaleidoscope, halo, VHS, prism, dream glow, night vision, pop art, animated rainbow, underwater caustics, Matrix rain, a swirling dream portal, and party strobe.
 - Face-tracked AR lenses with generated 3D transparent overlays: puppy, cat, alien, glam glasses, royal crown, and floating hearts.
 - Realistic generated scene artwork: office, beach, cocktail bar, café, rooftop, sunset lounge, space station, forest, and lavender field.
 - Animated details: aurora ribbons and drifting stars in the aurora scene, moving bokeh in warm scenes, floating hearts, and animated glitch scan lines.

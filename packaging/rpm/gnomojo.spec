@@ -1,5 +1,5 @@
 Name:           gnomojo
-Version:        1.0.3
+Version:        1.0.4
 Release:        1%{?dist}
 Summary:        Playful GTK camera studio for GNOME
 License:        MIT and Apache-2.0 and BSD-3-Clause
@@ -38,6 +38,9 @@ rm -rf %{buildroot}/usr/share/doc/gnomojo
 /usr/share/icons/hicolor/scalable/apps/com.github.yeager.GnoMojo.svg
 
 %changelog
+* Thu Nov 19 2026 Yeager <yeager@users.noreply.github.com> - 1.0.4-1
+- Add underwater, Matrix, dream portal, and party strobe effects
+
 * Thu Nov 19 2026 Yeager <yeager@users.noreply.github.com> - 1.0.3-1
 - Add VHS, prism, dream glow, night vision, pop art, and rainbow effects
 - Raise face lens placements to align with facial landmarks

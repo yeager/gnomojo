@@ -61,6 +61,10 @@ EFFECTS = [
     (_("NIGHT VISION"), "night", "weather-night-symbolic"),
     (_("POP ART"), "pop-art", "applications-graphics-symbolic"),
     (_("RAINBOW"), "rainbow", "color-select-symbolic"),
+    (_("UNDERWATER"), "underwater", "weather-showers-symbolic"),
+    (_("MATRIX"), "matrix", "utilities-terminal-symbolic"),
+    (_("DREAM PORTAL"), "portal", "weather-clear-night-symbolic"),
+    (_("PARTY STROBE"), "strobe", "org.gnome.SoundRecorder-symbolic"),
     (_("PUPPY LENS"), "puppy", "puppy"), (_("CAT LENS"), "cat", "cat"),
     (_("ALIEN LENS"), "alien", "alien"), (_("GLAM GLASSES"), "glasses", "glasses"),
     (_("ROYAL CROWN"), "crown", "crown"), (_("HEART CLOUD"), "hearts", "hearts"),
@@ -606,6 +610,78 @@ class GnoMojo(Gtk.Application):
                 shift = int((time.monotonic() * 24) % 256)
                 hue = hue.point(lambda value: (value + shift) % 256)
                 im = Image.merge("HSV", (hue, ImageEnhance.Contrast(sat).enhance(1.15), val)).convert("RGB")
+            elif self.effect == "underwater":
+                # Cool aquatic grade, moving caustic highlights, and soft vignette.
+                blue = Image.new("RGB", im.size, (16, 120, 178))
+                im = Image.blend(ImageEnhance.Color(im).enhance(1.35), blue, .22)
+                shimmer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+                draw = ImageDraw.Draw(shimmer)
+                phase = time.monotonic() * 2.2
+                for x in range(-h, w + h, 54):
+                    y = int(h * .34 + math.sin(x * .035 + phase) * h * .12)
+                    draw.arc((x, y, x + 78, y + 38), 195, 345,
+                             fill=(151, 246, 255, 105), width=3)
+                im = Image.alpha_composite(im.convert("RGBA"), shimmer).convert("RGB")
+            elif self.effect == "matrix":
+                gray = ImageOps.grayscale(im)
+                green = ImageOps.colorize(gray, black="#001008", blackpoint=0,
+                                          mid="#087a31", midpoint=112,
+                                          white="#baffcf", whitepoint=255).convert("RGB")
+                draw = ImageDraw.Draw(green, "RGB")
+                phase = int(time.monotonic() * 70) % max(1, h)
+                for x in range(14, w, 29):
+                    head = (phase + x * 7) % max(1, h)
+                    for trail in range(4):
+                        y = (head - trail * 20) % h
+                        shade = max(45, 240 - trail * 48)
+                        draw.rectangle((x, y, x + 2, y + 8), fill=(40, shade, 90))
+                im = green
+            elif self.effect == "portal":
+                # Swirling chromatic rings around the center create a portal lens.
+                cx, cy = w / 2, h / 2
+                mesh = []
+                cols, rows = 24, 18
+                phase = time.monotonic() * 1.4
+                for row in range(rows):
+                    for col in range(cols):
+                        x0, x1 = col * w / cols, (col + 1) * w / cols
+                        y0, y1 = row * h / rows, (row + 1) * h / rows
+                        points = []
+                        for x, y in ((x0,y0), (x1,y0), (x1,y1), (x0,y1)):
+                            dx, dy = (x-cx)/cx, (y-cy)/cy
+                            radius = math.sqrt(dx*dx + dy*dy)
+                            angle = .22 * math.sin(radius * 14 - phase) * max(0, 1-radius*.55)
+                            ca, sa = math.cos(angle), math.sin(angle)
+                            points.extend((cx + (dx*ca-dy*sa)*cx,
+                                           cy + (dx*sa+dy*ca)*cy))
+                        mesh.append(((int(x0), int(y0), int(x1), int(y1)), tuple(points)))
+                im = im.transform((w, h), Image.Transform.MESH, mesh,
+                                  resample=Image.Resampling.BICUBIC)
+                tint = Image.new("RGB", im.size, (124, 42, 240))
+                im = Image.blend(ImageEnhance.Color(im).enhance(1.55), tint, .15)
+                glow = Image.new("RGBA", im.size, (0, 0, 0, 0))
+                draw = ImageDraw.Draw(glow)
+                radius = int(min(w, h) * (.22 + .025 * math.sin(phase * 1.8)))
+                draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius),
+                             outline=(95, 231, 255, 165), width=max(3, w//120))
+                glow = glow.filter(ImageFilter.GaussianBlur(max(4, w//90)))
+                im = Image.alpha_composite(im.convert("RGBA"), glow).convert("RGB")
+            elif self.effect == "strobe":
+                # Fast alternating club color wash and animated radial rays.
+                beat = int(time.monotonic() * 5) % 4
+                colors = ((255, 28, 120), (20, 210, 255), (255, 195, 32), (140, 48, 255))
+                wash = Image.new("RGB", im.size, colors[beat])
+                im = Image.blend(ImageEnhance.Color(im).enhance(1.8), wash, .18)
+                overlay = Image.new("RGBA", im.size, (0, 0, 0, 0))
+                draw = ImageDraw.Draw(overlay)
+                cx, cy = w / 2, h / 2
+                phase = time.monotonic() * 2.8
+                for i in range(12):
+                    angle = phase + i * math.tau / 12
+                    x = cx + math.cos(angle) * w
+                    y = cy + math.sin(angle) * h
+                    draw.line((cx, cy, x, y), fill=(*colors[(i+beat) % 4], 40), width=max(2, w//140))
+                im = Image.alpha_composite(im.convert("RGBA"), overlay).convert("RGB")
             elif self.effect in {"puppy", "cat", "alien", "glasses", "crown", "hearts"}:
                 im = self.apply_face_lens(im)
             if self.scene == "custom" and self.custom_background:
