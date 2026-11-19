@@ -23,6 +23,14 @@ These are direct screenshots of the GTK application. The camera preview is inten
 
 Scene backgrounds replace the room behind the person using local selfie segmentation. Face accessories are aligned to detected eye landmarks, with crown and animal lenses placed higher on the face.
 
+## GnoMojo 1.0.6
+
+The latest release adds a realistic electronics-filled Nerd Workshop background and face-tracked black Nerd Glasses with tape across the bridge. It also includes a distinct aurora landscape and improved nose placement for the puppy and cat lenses.
+
+- [Download the Debian package](https://github.com/yeager/deb-repo/releases/download/v1.0.6/gnomojo_1.0.6_all.deb)
+- [Download the RPM package](https://github.com/yeager/rpm-repo/releases/download/gnomojo-v1.0.6/gnomojo-1.0.6-1.noarch.rpm)
+- [Read the GnoMojo blog post](blog/gnomojo-1.0.6.md)
+
 ## Run from source
 
 Requirements: Python 3, GTK 4, PyGObject, Pillow, OpenCV 4, plus GStreamer with `v4l2src`, `v4l2sink`, and `videoconvert`.
