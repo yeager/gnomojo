@@ -25,13 +25,13 @@ Background scenes are blended into the camera image. Person segmentation is not 
 
 ## Run from source
 
-Requirements: Python 3, GTK 4, PyGObject, Pillow, OpenCV and its Haar face cascade, plus GStreamer with `v4l2src`, `v4l2sink`, and `videoconvert`.
+Requirements: Python 3, GTK 4, PyGObject, Pillow, OpenCV 4, plus GStreamer with `v4l2src`, `v4l2sink`, and `videoconvert`.
 
 On Ubuntu or Debian, install:
 
 ```sh
 sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gdk-4.0 \
-  gir1.2-gst-plugins-base-1.0 python3-pil python3-opencv opencv-data \
+  gir1.2-gst-plugins-base-1.0 python3-pil python3-opencv \
   gstreamer1.0-tools gstreamer1.0-plugins-good
 ```
 
@@ -41,7 +41,7 @@ Then start the app:
 ./run.sh
 ```
 
-The face lenses need OpenCV and its Haar cascade data. Without those packages, the regular image effects still work.
+The face lenses use OpenCV 4 and the bundled Haar face cascade, so the detector data is available even when a Python OpenCV wheel omits it. Without OpenCV, the regular image effects still work.
 
 ## Virtual camera
 
@@ -57,6 +57,12 @@ This script uses `sudo modprobe`. In GnoMojo, start **Virtual camera**, then sel
 
 Run `./install.sh` to install the app, generated image assets, Swedish translation, and desktop launcher for the current user.
 
+## Packages
+
+Download the Debian package from [deb-repo](https://github.com/yeager/deb-repo) or the RPM package from [rpm-repo](https://github.com/yeager/rpm-repo). Package build scripts and definitions are in `packaging/`; run `sh packaging/build-packages.sh` to rebuild both packages.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The bundled OpenCV Haar cascade (`assets/cascades/haarcascade_frontalface_default.xml`) is distributed under its included Intel License Agreement. It is based on the OpenCV face detector and is included so face lenses work even when a Python OpenCV wheel does not ship cascade data.
