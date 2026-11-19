@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """GnoMojo: a playful camera for GNOME."""
+import base64
 import gettext
+import hashlib
 import locale
 import math
 import os
@@ -70,6 +72,28 @@ LENS_FILES = {key: os.path.join(ROOT, "assets", "lenses", f"{key}.png")
               for key in ("puppy", "cat", "alien", "glasses", "crown", "hearts")}
 FACE_MODEL = os.path.join(ROOT, "assets", "faces", "face_detection_yunet_2023mar.onnx")
 SEGMENTATION_MODEL = os.path.join(ROOT, "assets", "segmentation", "selfie_segmentation.tflite")
+
+
+def resolve_model_file(path):
+    """Resolve a bundled model, decoding its text-safe GitHub copy if needed."""
+    if os.path.isfile(path):
+        return path
+    encoded_path = path + ".b64"
+    if not os.path.isfile(encoded_path):
+        return None
+    with open(encoded_path, "rb") as model_file:
+        payload = base64.b64decode(model_file.read(), validate=True)
+    digest = hashlib.sha256(payload).hexdigest()[:16]
+    cache_root = os.path.join(
+        os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")),
+        "gnomojo", "models")
+    os.makedirs(cache_root, mode=0o700, exist_ok=True)
+    stem, extension = os.path.splitext(os.path.basename(path))
+    resolved = os.path.join(cache_root, f"{stem}-{digest}{extension}")
+    if not os.path.isfile(resolved):
+        with open(resolved, "wb") as model_file:
+            model_file.write(payload)
+    return resolved
 SCENE_FILES = {key: os.path.join(ROOT, "assets", "backgrounds", f"{filename}.jpg")
                for _, key, filename in SCENES if filename}
 SCENE_THUMBNAILS = {key: os.path.join(ROOT, "assets", "backgrounds", "thumbs", f"{filename}.jpg")
@@ -539,10 +563,11 @@ class GnoMojo(Gtk.Application):
 
         h, w = image.height, image.width
         face = None
-        if os.path.isfile(FACE_MODEL) and hasattr(cv2, "FaceDetectorYN_create"):
+        face_model = resolve_model_file(FACE_MODEL)
+        if face_model and hasattr(cv2, "FaceDetectorYN_create"):
             if self._face_detector is None or self._face_detector_size != (w, h):
                 self._face_detector = cv2.FaceDetectorYN_create(
-                    FACE_MODEL, "", (w, h), 0.45, 0.3, 5000)
+                    face_model, "", (w, h), 0.45, 0.3, 5000)
                 self._face_detector_size = (w, h)
             frame_bgr = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
             _, detected = self._face_detector.detect(frame_bgr)
@@ -620,8 +645,9 @@ class GnoMojo(Gtk.Application):
 
         if not self._segmentation_attempted:
             self._segmentation_attempted = True
-            if os.path.isfile(SEGMENTATION_MODEL):
-                self._segmentation_net = cv2.dnn.readNetFromTFLite(SEGMENTATION_MODEL)
+            segmentation_model = resolve_model_file(SEGMENTATION_MODEL)
+            if segmentation_model:
+                self._segmentation_net = cv2.dnn.readNetFromTFLite(segmentation_model)
         if self._segmentation_net is None:
             self.set_effect_status(_("Background segmentation model is unavailable"))
             return None
