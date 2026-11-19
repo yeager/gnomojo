@@ -29,7 +29,6 @@ The latest release adds a realistic electronics-filled Nerd Workshop background 
 
 - [Download the Debian package](https://github.com/yeager/deb-repo/releases/download/v1.0.6/gnomojo_1.0.6_all.deb)
 - [Download the RPM package](https://github.com/yeager/rpm-repo/releases/download/gnomojo-v1.0.6/gnomojo-1.0.6-1.noarch.rpm)
-- [Read the GnoMojo blog post](blog/gnomojo-1.0.6.md)
 
 ## Run from source
 
