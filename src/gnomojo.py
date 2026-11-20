@@ -653,21 +653,26 @@ class GnoMojo(Gtk.Application):
                 small = im.resize((max(1, w // 24), max(1, h // 24)), Image.Resampling.BILINEAR)
                 im = small.resize((w, h), Image.Resampling.NEAREST)
             elif self.effect == "fisheye":
-                cx, cy = w / 2, h / 2
-                mesh = []
-                cols, rows = 20, 15
-                for row in range(rows):
-                    for col in range(cols):
-                        x0, x1 = col * w / cols, (col + 1) * w / cols
-                        y0, y1 = row * h / rows, (row + 1) * h / rows
-                        points = []
-                        for x, y in ((x0,y0), (x1,y0), (x1,y1), (x0,y1)):
-                            dx, dy = (x-cx)/cx, (y-cy)/cy
-                            scale = 1.0 + 0.24 * (dx*dx + dy*dy)
-                            points.extend((cx + dx*scale*cx, cy + dy*scale*cy))
-                        mesh.append(((int(x0), int(y0), int(x1), int(y1)), tuple(points)))
-                im = im.transform((w,h), Image.Transform.MESH, mesh,
-                                  resample=Image.Resampling.BICUBIC, fillcolor=(12,8,22))
+                import cv2
+                import numpy as np
+
+                # Inverse radial mapping keeps the warp continuous and fills the
+                # whole frame. A forward mesh left gaps at tile boundaries and
+                # produced black wedges on portrait aspect ratios.
+                cached_maps = getattr(self, "_fisheye_maps", None)
+                if cached_maps is None or cached_maps[0] != (w, h):
+                    cx, cy = w / 2.0, h / 2.0
+                    yy, xx = np.indices((h, w), dtype=np.float32)
+                    dx, dy = (xx - cx) / cx, (yy - cy) / cy
+                    scale = 1.0 - 0.22 * (dx * dx + dy * dy)
+                    map_x = cx + dx * scale * cx
+                    map_y = cy + dy * scale * cy
+                    self._fisheye_maps = ((w, h), map_x, map_y)
+                _, map_x, map_y = self._fisheye_maps
+                warped = cv2.remap(np.asarray(im), map_x, map_y,
+                                   interpolation=cv2.INTER_LINEAR,
+                                   borderMode=cv2.BORDER_REPLICATE)
+                im = Image.fromarray(warped)
             elif self.effect == "thermal":
                 gray = ImageOps.autocontrast(ImageOps.grayscale(im))
                 im = ImageOps.colorize(gray, black="#160047", blackpoint=0,
@@ -792,34 +797,42 @@ class GnoMojo(Gtk.Application):
                         draw.rectangle((x, y, x + 2, y + 8), fill=(40, shade, 90))
                 im = green
             elif self.effect == "portal":
-                # Swirling chromatic rings around the center create a portal lens.
-                cx, cy = w / 2, h / 2
-                mesh = []
-                cols, rows = 24, 18
+                # Inverse swirl mapping avoids the holes and folded tiles of a
+                # forward mesh while keeping the face inside the portal.
+                import cv2
+                import numpy as np
+
+                cached_maps = getattr(self, "_portal_maps", None)
+                if cached_maps is None or cached_maps[0] != (w, h):
+                    cx, cy = w / 2.0, h / 2.0
+                    yy, xx = np.indices((h, w), dtype=np.float32)
+                    dx, dy = xx - cx, yy - cy
+                    radius = np.sqrt((dx / cx) ** 2 + (dy / cy) ** 2)
+                    strength = 0.95 * np.exp(-((radius - 0.62) / 0.25) ** 2)
+                    ca, sa = np.cos(strength), np.sin(strength)
+                    map_x = (cx + dx * ca - dy * sa).astype(np.float32)
+                    map_y = (cy + dx * sa + dy * ca).astype(np.float32)
+                    self._portal_maps = ((w, h), map_x, map_y)
+                _, map_x, map_y = self._portal_maps
                 phase = time.monotonic() * 1.4
-                for row in range(rows):
-                    for col in range(cols):
-                        x0, x1 = col * w / cols, (col + 1) * w / cols
-                        y0, y1 = row * h / rows, (row + 1) * h / rows
-                        points = []
-                        for x, y in ((x0,y0), (x1,y0), (x1,y1), (x0,y1)):
-                            dx, dy = (x-cx)/cx, (y-cy)/cy
-                            radius = math.sqrt(dx*dx + dy*dy)
-                            angle = .22 * math.sin(radius * 14 - phase) * max(0, 1-radius*.55)
-                            ca, sa = math.cos(angle), math.sin(angle)
-                            points.extend((cx + (dx*ca-dy*sa)*cx,
-                                           cy + (dx*sa+dy*ca)*cy))
-                        mesh.append(((int(x0), int(y0), int(x1), int(y1)), tuple(points)))
-                im = im.transform((w, h), Image.Transform.MESH, mesh,
-                                  resample=Image.Resampling.BICUBIC)
+                warped = cv2.remap(np.asarray(im), map_x, map_y,
+                                   interpolation=cv2.INTER_LINEAR,
+                                   borderMode=cv2.BORDER_REFLECT)
+                im = Image.fromarray(warped)
                 tint = Image.new("RGB", im.size, (124, 42, 240))
                 im = Image.blend(ImageEnhance.Color(im).enhance(1.55), tint, .15)
                 glow = Image.new("RGBA", im.size, (0, 0, 0, 0))
                 draw = ImageDraw.Draw(glow)
-                radius = int(min(w, h) * (.22 + .025 * math.sin(phase * 1.8)))
-                draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius),
-                             outline=(95, 231, 255, 165), width=max(3, w//120))
-                glow = glow.filter(ImageFilter.GaussianBlur(max(4, w//90)))
+                cx, cy = w / 2.0, h / 2.0
+                ring = min(w, h) * (.23 + .035 * math.sin(phase * 1.8))
+                width = max(3, w // 120)
+                draw.ellipse((cx-ring, cy-ring, cx+ring, cy+ring),
+                             outline=(95, 231, 255, 185), width=width)
+                ring2 = ring * 1.22
+                draw.ellipse((cx-ring2, cy-ring2, cx+ring2, cy+ring2),
+                             outline=(194, 110, 255, 105), width=max(2, width // 2))
+                glow = Image.fromarray(cv2.GaussianBlur(
+                    np.asarray(glow), (0, 0), max(4, w // 90)))
                 im = Image.alpha_composite(im.convert("RGBA"), glow).convert("RGB")
             elif self.effect == "strobe":
                 # Fast alternating club color wash and animated radial rays.
