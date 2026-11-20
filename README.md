@@ -24,12 +24,12 @@ These are direct screenshots of the GTK application. The camera preview is inten
 
 Scene backgrounds replace the room behind the person using local selfie segmentation. Face accessories are aligned to detected eye landmarks, with crown and animal lenses placed higher on the face.
 
-## GnoMojo 1.0.8
+## GnoMojo 1.0.9
 
-The latest release adds six face-tracked accessories: a pirate eye patch, a cheek plaster, hoop earrings, wild hair, green hair, and a clown nose. It also includes photo capture and MP4 video recording of the processed camera feed, including active effects and backgrounds. Captures are saved locally. Earlier additions include the electronics-filled Nerd Workshop, taped-bridge Nerd Glasses, a distinct aurora landscape, and improved animal-lens nose placement.
+The latest release refines face placement across the accessory lenses using a rendered frontal test portrait. The pirate patch now sits at a slight angle, hoop earrings sit beside the ears, and the cheek plaster is easier to see. It includes the six newer accessories—pirate eye patch, cheek plaster, hoop earrings, wild hair, green hair, and clown nose—along with photo capture and MP4 recording of the processed camera feed. Earlier additions include the electronics-filled Nerd Workshop, taped-bridge Nerd Glasses, distinct aurora artwork, and improved animal-lens nose placement.
 
-- [Download the Debian package](https://github.com/yeager/deb-repo/releases/download/v1.0.8/gnomojo_1.0.8_all.deb)
-- [Download the RPM package](https://github.com/yeager/rpm-repo/releases/download/gnomojo-v1.0.8/gnomojo-1.0.8-1.noarch.rpm)
+- [Download the Debian package](https://github.com/yeager/deb-repo/releases/download/v1.0.9/gnomojo_1.0.9_all.deb)
+- [Download the RPM package](https://github.com/yeager/rpm-repo/releases/download/gnomojo-v1.0.9/gnomojo-1.0.9-1.noarch.rpm)
 
 ## Run from source
 

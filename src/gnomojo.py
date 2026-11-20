@@ -898,6 +898,9 @@ class GnoMojo(Gtk.Application):
         x, y, fw, fh = [float(value) for value in face[:4]]
         cx = x + fw / 2
         aspect = asset.width / asset.height
+        pirate_eye_anchor = None
+        pirate_eye_roll = 0.0
+        plaster_anchor = None
 
         if self.effect in {"puppy", "cat"}:
             target_h = int(fh * (1.03 if self.effect == "puppy" else 1.05))
@@ -918,11 +921,15 @@ class GnoMojo(Gtk.Application):
             pos = (int(eyes_x - target_w / 2), int(eyes_y - target_h * anchor_y))
         elif self.effect == "pirate":
             if len(face) >= 8:
-                eye_x, eye_y = min(
+                eye_left, eye_right = sorted(
                     ((float(face[4]), float(face[5])),
                      (float(face[6]), float(face[7]))), key=lambda point: point[0])
+                eye_x, eye_y = eye_left
+                pirate_eye_roll = math.degrees(math.atan2(
+                    eye_right[1] - eye_left[1], eye_right[0] - eye_left[0]))
             else:
                 eye_x, eye_y = cx - fw * .16, y + fh * .37
+            pirate_eye_anchor = (eye_x, eye_y)
             target_w = int(fw * 1.08)
             target_h = int(target_w / aspect)
             pos = (int(eye_x - target_w / 2), int(eye_y - target_h / 2))
@@ -930,15 +937,15 @@ class GnoMojo(Gtk.Application):
             nose_x, nose_y = ((float(face[8]), float(face[9])) if len(face) >= 10
                               else (cx, y + fh * .56))
             eye_x = min(float(face[4]), float(face[6])) if len(face) >= 8 else cx - fw * .16
-            cheek_x = eye_x + (nose_x - eye_x) * .48
-            cheek_y = nose_y + fh * .12
-            target_w = int(fw * .23)
+            cheek_x = eye_x + (nose_x - eye_x) * .12
+            cheek_y = nose_y + fh * .07
+            plaster_anchor = (cheek_x, cheek_y)
+            target_w = int(fw * .25)
             target_h = max(1, int(target_w / aspect))
             pos = (int(cheek_x - target_w / 2), int(cheek_y - target_h / 2))
         elif self.effect == "earrings":
-            target_w = int(fw * .82)
-            target_h = int(target_w / aspect)
-            pos = (int(cx - target_w / 2), int(y + fh * .53))
+            target_w = target_h = 1
+            pos = (0, 0)
         elif self.effect in {"wild-hair", "green-hair"}:
             target_w = int(fw * 1.24)
             target_h = int(target_w / aspect)
@@ -959,9 +966,34 @@ class GnoMojo(Gtk.Application):
             drift = math.sin(time.monotonic() * 1.3) * fw * .04
             pos = (int(cx - target_w / 2 + drift), int(y - fh * .13))
 
-        lens = asset.resize((target_w, target_h), Image.Resampling.LANCZOS)
         layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
-        layer.paste(lens, pos)
+        if self.effect == "earrings":
+            # Split the pair and anchor each hoop beside the corresponding ear.
+            middle = asset.width // 2
+            ear_y = int(y + fh * .55)
+            for index, crop in enumerate((asset.crop((0, 0, middle, asset.height)),
+                                          asset.crop((middle, 0, asset.width, asset.height)))):
+                bounds = crop.getchannel("A").getbbox()
+                if bounds:
+                    crop = crop.crop(bounds)
+                ear_h = int(fh * .38)
+                ear_w = max(1, int(ear_h * crop.width / crop.height))
+                earring = crop.resize((ear_w, ear_h), Image.Resampling.LANCZOS)
+                ear_x = x + fw * (.04 if index == 0 else .96)
+                layer.paste(earring, (int(ear_x - ear_w / 2), ear_y))
+        else:
+            lens = asset.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            if self.effect == "pirate":
+                # Keep the eyepatch slightly cocked while following the eye line.
+                angle = -12.0 - pirate_eye_roll
+                lens = lens.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+                pos = (int(pirate_eye_anchor[0] - lens.width / 2),
+                       int(pirate_eye_anchor[1] - lens.height / 2))
+            elif self.effect == "plaster":
+                lens = lens.rotate(-8, resample=Image.Resampling.BICUBIC, expand=True)
+                pos = (int(plaster_anchor[0] - lens.width / 2),
+                       int(plaster_anchor[1] - lens.height / 2))
+            layer.paste(lens, pos)
         self.set_effect_status("")
         return Image.alpha_composite(image.convert("RGBA"), layer).convert("RGB")
 
