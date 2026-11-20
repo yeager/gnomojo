@@ -66,6 +66,12 @@ EFFECTS = [
     (_("DREAM PORTAL"), "portal", "weather-clear-night-symbolic"),
     (_("PARTY STROBE"), "strobe", "org.gnome.SoundRecorder-symbolic"),
     (_("PUPPY LENS"), "puppy", "puppy"), (_("CAT LENS"), "cat", "cat"),
+    (_("PIRATE PATCH"), "pirate", "pirate"),
+    (_("CHEEK PLASTER"), "plaster", "plaster"),
+    (_("EARRINGS"), "earrings", "earrings"),
+    (_("WILD HAIR"), "wild-hair", "wild-hair"),
+    (_("GREEN HAIR"), "green-hair", "green-hair"),
+    (_("CLOWN NOSE"), "clown-nose", "clown-nose"),
     (_("ALIEN LENS"), "alien", "alien"), (_("GLAM GLASSES"), "glasses", "glasses"),
     (_("NERD GLASSES"), "nerd-glasses", "nerd-glasses"),
     (_("ROYAL CROWN"), "crown", "crown"), (_("HEART CLOUD"), "hearts", "hearts"),
@@ -81,7 +87,9 @@ SCENES = [
 ]
 
 LENS_FILES = {key: os.path.join(ROOT, "assets", "lenses", f"{key}.png")
-              for key in ("puppy", "cat", "alien", "glasses", "nerd-glasses", "crown", "hearts")}
+              for key in ("puppy", "cat", "pirate", "plaster", "earrings",
+                          "wild-hair", "green-hair", "clown-nose", "alien",
+                          "glasses", "nerd-glasses", "crown", "hearts")}
 FACE_MODEL = os.path.join(ROOT, "assets", "faces", "face_detection_yunet_2023mar.onnx")
 SEGMENTATION_MODEL = os.path.join(ROOT, "assets", "segmentation", "selfie_segmentation.tflite")
 
@@ -829,7 +837,7 @@ class GnoMojo(Gtk.Application):
                     y = cy + math.sin(angle) * h
                     draw.line((cx, cy, x, y), fill=(*colors[(i+beat) % 4], 40), width=max(2, w//140))
                 im = Image.alpha_composite(im.convert("RGBA"), overlay).convert("RGB")
-            elif self.effect in {"puppy", "cat", "alien", "glasses", "nerd-glasses", "crown", "hearts"}:
+            elif self.effect in LENS_FILES:
                 im = self.apply_face_lens(im)
             if self.scene == "custom" and self.custom_background:
                 bg = ImageOps.fit(Image.open(self.custom_background).convert("RGB"), im.size,
@@ -837,7 +845,7 @@ class GnoMojo(Gtk.Application):
                 im = self.replace_background(im, bg)
             elif self.scene != "none":
                 im = self.decorate_scene(im)
-            elif self.effect not in {"puppy", "cat", "alien", "glasses", "nerd-glasses", "crown", "hearts"}:
+            elif self.effect not in LENS_FILES:
                 self.set_effect_status("")
             return im.tobytes()
         except Exception as exc:
@@ -908,6 +916,39 @@ class GnoMojo(Gtk.Application):
                 eyes_x, eyes_y = cx, y + fh * .37
             anchor_y = .60 if self.effect == "alien" else .50
             pos = (int(eyes_x - target_w / 2), int(eyes_y - target_h * anchor_y))
+        elif self.effect == "pirate":
+            if len(face) >= 8:
+                eye_x, eye_y = min(
+                    ((float(face[4]), float(face[5])),
+                     (float(face[6]), float(face[7]))), key=lambda point: point[0])
+            else:
+                eye_x, eye_y = cx - fw * .16, y + fh * .37
+            target_w = int(fw * 1.08)
+            target_h = int(target_w / aspect)
+            pos = (int(eye_x - target_w / 2), int(eye_y - target_h / 2))
+        elif self.effect == "plaster":
+            nose_x, nose_y = ((float(face[8]), float(face[9])) if len(face) >= 10
+                              else (cx, y + fh * .56))
+            eye_x = min(float(face[4]), float(face[6])) if len(face) >= 8 else cx - fw * .16
+            cheek_x = eye_x + (nose_x - eye_x) * .48
+            cheek_y = nose_y + fh * .12
+            target_w = int(fw * .23)
+            target_h = max(1, int(target_w / aspect))
+            pos = (int(cheek_x - target_w / 2), int(cheek_y - target_h / 2))
+        elif self.effect == "earrings":
+            target_w = int(fw * .82)
+            target_h = int(target_w / aspect)
+            pos = (int(cx - target_w / 2), int(y + fh * .53))
+        elif self.effect in {"wild-hair", "green-hair"}:
+            target_w = int(fw * 1.24)
+            target_h = int(target_w / aspect)
+            pos = (int(cx - target_w / 2), int(y + fh * .12 - target_h))
+        elif self.effect == "clown-nose":
+            nose_x, nose_y = ((float(face[8]), float(face[9])) if len(face) >= 10
+                              else (cx, y + fh * .56))
+            target_w = int(fw * .22)
+            target_h = int(target_w / aspect)
+            pos = (int(nose_x - target_w / 2), int(nose_y - target_h / 2))
         elif self.effect == "crown":
             target_w = int(fw * 1.55)
             target_h = int(target_w / aspect)

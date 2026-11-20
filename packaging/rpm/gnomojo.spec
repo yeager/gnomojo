@@ -1,5 +1,5 @@
 Name:           gnomojo
-Version:        1.0.7
+Version:        1.0.8
 Release:        1%{?dist}
 Summary:        Playful GTK camera studio for GNOME
 License:        MIT and Apache-2.0 and BSD-3-Clause
@@ -38,6 +38,9 @@ rm -rf %{buildroot}/usr/share/doc/gnomojo
 /usr/share/icons/hicolor/scalable/apps/com.github.yeager.GnoMojo.svg
 
 %changelog
+* Fri Nov 20 2026 Yeager <yeager@users.noreply.github.com> - 1.0.8-1
+- Add six face-tracked playful accessory lenses
+
 * Thu Nov 19 2026 Yeager <yeager@users.noreply.github.com> - 1.0.7-1
 - Add photo capture and processed MP4 video recording
 

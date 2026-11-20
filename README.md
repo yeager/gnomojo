@@ -15,7 +15,7 @@ These are direct screenshots of the GTK application. The camera preview is inten
 - Starts the first available camera automatically and keeps manual camera selection available.
 - Captures processed photos and MP4 video, with a save dialog for each capture and `Pictures/GnoMojo` as the default folder.
 - Image effects: monochrome, neon, pixel art, warm tone, fisheye, thermal, comic, glitch, kaleidoscope, halo, VHS, prism, dream glow, night vision, pop art, animated rainbow, underwater caustics, Matrix rain, a swirling dream portal, and party strobe.
-- Face-tracked AR lenses with generated 3D transparent overlays: puppy, cat, alien, glam glasses, taped-bridge nerd glasses, royal crown, and floating hearts.
+- Face-tracked AR lenses with generated 3D transparent overlays: puppy, cat, pirate eye patch, cheek plaster, hoop earrings, wild hair, green hair, clown nose, alien eyes, glam glasses, taped-bridge nerd glasses, royal crown, and floating hearts.
 - Realistic generated scene artwork: office, beach, cocktail bar, café, rooftop, sunset lounge, aurora landscape, space station, electronics-filled nerd workshop, forest, and lavender field.
 - Animated details: aurora ribbons and drifting stars in the aurora scene, moving bokeh in warm scenes, floating hearts, and animated glitch scan lines.
 - Swedish localization with English as the fallback language.
@@ -24,12 +24,12 @@ These are direct screenshots of the GTK application. The camera preview is inten
 
 Scene backgrounds replace the room behind the person using local selfie segmentation. Face accessories are aligned to detected eye landmarks, with crown and animal lenses placed higher on the face.
 
-## GnoMojo 1.0.7
+## GnoMojo 1.0.8
 
-The latest release adds photo capture and MP4 video recording of the processed camera feed, including active effects and backgrounds. Captures are saved locally. It also includes the electronics-filled Nerd Workshop, face-tracked black Nerd Glasses with tape across the bridge, a distinct aurora landscape, and improved nose placement for the puppy and cat lenses.
+The latest release adds six face-tracked accessories: a pirate eye patch, a cheek plaster, hoop earrings, wild hair, green hair, and a clown nose. It also includes photo capture and MP4 video recording of the processed camera feed, including active effects and backgrounds. Captures are saved locally. Earlier additions include the electronics-filled Nerd Workshop, taped-bridge Nerd Glasses, a distinct aurora landscape, and improved animal-lens nose placement.
 
-- [Download the Debian package](https://github.com/yeager/deb-repo/releases/download/v1.0.7/gnomojo_1.0.7_all.deb)
-- [Download the RPM package](https://github.com/yeager/rpm-repo/releases/download/gnomojo-v1.0.7/gnomojo-1.0.7-1.noarch.rpm)
+- [Download the Debian package](https://github.com/yeager/deb-repo/releases/download/v1.0.8/gnomojo_1.0.8_all.deb)
+- [Download the RPM package](https://github.com/yeager/rpm-repo/releases/download/gnomojo-v1.0.8/gnomojo-1.0.8-1.noarch.rpm)
 
 ## Run from source
 
