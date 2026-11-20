@@ -24,12 +24,12 @@ These are direct screenshots of the GTK application. The camera preview is inten
 
 Scene backgrounds replace the room behind the person using local selfie segmentation. Face accessories are aligned to detected eye landmarks, with crown and animal lenses placed higher on the face.
 
-## GnoMojo 1.0.10
+## GnoMojo 1.0.11
 
-The latest release includes a full visual pass over all image effects, face lenses, and scene backgrounds using a generated test portrait. The fisheye and portal effects now use smooth inverse warps, with cached geometry for a responsive 640×480 preview. Face placement includes the angled pirate patch, hoop earrings beside the ears, and cheek plaster. It includes the six newer accessories—pirate eye patch, cheek plaster, hoop earrings, wild hair, green hair, and clown nose—along with photo capture and MP4 recording of the processed camera feed. Earlier additions include the electronics-filled Nerd Workshop, taped-bridge Nerd Glasses, distinct aurora artwork, and improved animal-lens nose placement.
+The latest release includes a full visual pass over all image effects, face lenses, and scene backgrounds using a generated test portrait. Animated aurora, stars, and bokeh stay behind the segmented person. The fisheye and portal effects use smooth inverse warps with cached geometry for a responsive 640×480 preview. Face placement includes the angled pirate patch, hoop earrings beside the ears, and cheek plaster. It includes the six newer accessories—pirate eye patch, cheek plaster, hoop earrings, wild hair, green hair, and clown nose—along with photo capture and MP4 recording of the processed camera feed. Earlier additions include the electronics-filled Nerd Workshop, taped-bridge Nerd Glasses, distinct aurora artwork, and improved animal-lens nose placement.
 
-- [Download the Debian package](https://github.com/yeager/deb-repo/releases/download/v1.0.10/gnomojo_1.0.10_all.deb)
-- [Download the RPM package](https://github.com/yeager/rpm-repo/releases/download/gnomojo-v1.0.10/gnomojo-1.0.10-1.noarch.rpm)
+- [Download the Debian package](https://github.com/yeager/deb-repo/releases/download/v1.0.11/gnomojo_1.0.11_all.deb)
+- [Download the RPM package](https://github.com/yeager/rpm-repo/releases/download/gnomojo-v1.0.11/gnomojo-1.0.11-1.noarch.rpm)
 
 ## Run from source
 

@@ -1,5 +1,5 @@
 Name:           gnomojo
-Version:        1.0.10
+Version:        1.0.11
 Release:        1%{?dist}
 Summary:        Playful GTK camera studio for GNOME
 License:        MIT and Apache-2.0 and BSD-3-Clause
@@ -38,6 +38,9 @@ rm -rf %{buildroot}/usr/share/doc/gnomojo
 /usr/share/icons/hicolor/scalable/apps/com.github.yeager.GnoMojo.svg
 
 %changelog
+* Fri Nov 20 2026 Yeager <yeager@users.noreply.github.com> - 1.0.11-1
+- Keep animated scene highlights behind the segmented person.
+
 * Fri Nov 20 2026 Yeager <yeager@users.noreply.github.com> - 1.0.10-1
 - Fix fisheye and portal warps; cache lens maps for smoother preview.
 - Refine landmark-based face accessory placement

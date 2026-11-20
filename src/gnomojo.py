@@ -1060,10 +1060,11 @@ class GnoMojo(Gtk.Application):
 
     def decorate_scene(self, im):
         """Replace the camera background and animate subtle scene details."""
-        from PIL import Image, ImageDraw, ImageOps
+        from PIL import Image, ImageChops, ImageDraw, ImageOps
 
         scene = self.scene
         path = SCENE_FILES.get(scene)
+        foreground_mask = None
         if path and os.path.isfile(path):
             if not hasattr(self, "_scene_cache"):
                 self._scene_cache = {}
@@ -1071,6 +1072,7 @@ class GnoMojo(Gtk.Application):
                 self._scene_cache[scene] = Image.open(path).convert("RGB")
             background = ImageOps.fit(self._scene_cache[scene], im.size,
                                       method=Image.Resampling.LANCZOS)
+            foreground_mask = self.person_mask(im)
             im = self.replace_background(im, background)
 
         w, h = im.size
@@ -1102,6 +1104,12 @@ class GnoMojo(Gtk.Application):
                 alpha = int(28 + 35 * (0.5 + 0.5 * math.sin(phase + i)))
                 draw.ellipse((px-r, py-r, px+r, py+r), fill=(255, 213, 139, alpha))
         if scene == "aurora" or scene in {"space", "bar", "cafe", "rooftop", "sunset"}:
+            if foreground_mask is not None:
+                # Keep animated stars, aurora ribbons, and bokeh behind the
+                # segmented person instead of drawing them across the face.
+                background_mask = ImageOps.invert(foreground_mask)
+                overlay.putalpha(ImageChops.multiply(
+                    overlay.getchannel("A"), background_mask))
             im = Image.alpha_composite(im.convert("RGBA"), overlay).convert("RGB")
         return im
 
