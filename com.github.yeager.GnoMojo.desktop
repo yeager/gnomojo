@@ -1,7 +1,10 @@
 [Desktop Entry]
 Name=GnoMojo Camera
+Name[sv]=GnoMojo Kamera
 GenericName=Camera
+GenericName[sv]=Kamera
 Comment=Playful camera effects and virtual camera
+Comment[sv]=Lekfulla kameraeffekter och virtuell kamera
 Exec=gnomojo
 Icon=com.github.yeager.GnoMojo
 Terminal=false

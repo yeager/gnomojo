@@ -239,3 +239,6 @@ msgid "DREAM PORTAL"
 msgstr "DRÖMPORTAL"
 msgid "PARTY STROBE"
 msgstr "PARTYSTROBE"
+
+msgid "Recording: 00:00"
+msgstr "Spelar in: 00:00"
