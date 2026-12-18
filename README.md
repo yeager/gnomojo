@@ -2,6 +2,21 @@
 
 GnoMojo is a playful GTK 4 camera studio for GNOME. It adds real-time image effects, face-tracked 3D lenses, generated scene artwork, and a virtual camera that video-call apps can select.
 
+## Install GnoMojo 1.0.12
+
+[Version 1.0.12](https://github.com/yeager/gnomojo/releases/tag/v1.0.12)
+adds Swedish translations for the desktop launcher and the initial recording status.
+
+| System | Repository setup | Install from the configured repository | Direct download |
+| --- | --- | --- | --- |
+| Debian or Ubuntu | [APT instructions](https://github.com/yeager/debian-repo#setup) | `sudo apt update && sudo apt install gnomojo` | [DEB](https://github.com/yeager/gnomojo/releases/download/v1.0.12/gnomojo_1.0.12_all.deb) |
+| Fedora | [DNF instructions](https://github.com/yeager/rpm-repo#setup) | `sudo dnf install gnomojo` | [RPM](https://github.com/yeager/gnomojo/releases/download/v1.0.12/gnomojo-1.0.12-1.noarch.rpm) |
+
+Open **GnoMojo** from the application launcher or run `gnomojo`.
+The first available camera starts automatically. Select a camera, choose a
+lens or scene, and capture a photo or record a video. To use the processed
+feed in a meeting, follow the [virtual camera instructions](#virtual-camera).
+
 ## Screenshots
 
 These are direct screenshots of the GTK application. The camera preview is intentionally off in the captures so no webcam footage is saved in the repository.
@@ -24,13 +39,6 @@ These are direct screenshots of the GTK application. The camera preview is inten
 
 Scene backgrounds replace the room behind the person using local selfie segmentation. Face accessories are aligned to detected eye landmarks, with crown and animal lenses placed higher on the face.
 
-## GnoMojo 1.0.11
-
-The latest release includes a full visual pass over all image effects, face lenses, and scene backgrounds using a generated test portrait. Animated aurora, stars, and bokeh stay behind the segmented person. The fisheye and portal effects use smooth inverse warps with cached geometry for a responsive 640×480 preview. Face placement includes the angled pirate patch, hoop earrings beside the ears, and cheek plaster. It includes the six newer accessories—pirate eye patch, cheek plaster, hoop earrings, wild hair, green hair, and clown nose—along with photo capture and MP4 recording of the processed camera feed. Earlier additions include the electronics-filled Nerd Workshop, taped-bridge Nerd Glasses, distinct aurora artwork, and improved animal-lens nose placement.
-
-- [Download the Debian package](https://github.com/yeager/deb-repo/releases/download/v1.0.11/gnomojo_1.0.11_all.deb)
-- [Download the RPM package](https://github.com/yeager/rpm-repo/releases/download/gnomojo-v1.0.11/gnomojo-1.0.11-1.noarch.rpm)
-
 ## Run from source
 
 Requirements: Python 3, GTK 4, PyGObject, Pillow, OpenCV 4, plus GStreamer with `v4l2src`, `v4l2sink`, and `videoconvert`.
@@ -38,15 +46,15 @@ Requirements: Python 3, GTK 4, PyGObject, Pillow, OpenCV 4, plus GStreamer with 
 On Ubuntu or Debian, install:
 
 ```sh
-sudo apt install python3-gi gir1.2-gtk-4.0 \
+sudo apt install gettext python3-gi gir1.2-gtk-4.0 \
   gir1.2-gst-plugins-base-1.0 python3-pil python3-opencv \
   gstreamer1.0-tools gstreamer1.0-plugins-good
 ```
 
-Then start the app:
+From the repository root, start the app with
 
 ```sh
-./run.sh
+sh run.sh
 ```
 
 The face lenses use the bundled YuNet face and eye landmark model. The background replacement uses Google's bundled MediaPipe selfie-segmentation model to cut out the person before compositing a scene. Both models run locally; no camera frames are uploaded. Their licenses and attribution are included beside the model files. OpenCV 4 is required for these features.
@@ -56,18 +64,25 @@ The face lenses use the bundled YuNet face and eye landmark model. The backgroun
 Install `v4l2loopback-dkms`. Press **Start** in GnoMojo; if the module is available, the app asks for permission to create `/dev/video10`. Then select **GnoMojo Camera** in the other app. If your desktop has no Polkit authentication agent, create the device from a terminal:
 
 ```sh
-./setup-virtual-camera.sh
+sh setup-virtual-camera.sh
 ```
 
 The setup script uses `sudo modprobe`. Secure Boot may require signing the kernel module. GnoMojo reports missing devices and pipeline errors in the app instead of silently claiming the virtual camera is live.
 
-## Install
+## Install from source or build packages
 
-Run `./install.sh` to install the app, generated image assets, Swedish translation, and desktop launcher for the current user.
+Run `sh install.sh` from the repository root to install the application,
+assets, Swedish translation and desktop launcher for the current user.
 
-## Packages
+To rebuild the [DEB and RPM packages](packaging/) from the release sources,
+use the `v1.0.12` tag and specify the version explicitly. The build requires
+`dpkg-deb`, `rpmbuild` and `msgfmt`.
 
-Download the Debian package from [deb-repo](https://github.com/yeager/deb-repo) or the RPM package from [rpm-repo](https://github.com/yeager/rpm-repo). Package build scripts and definitions are in `packaging/`; run `sh packaging/build-packages.sh` to rebuild both packages.
+```sh
+sh packaging/build-packages.sh 1.0.12
+```
+
+The build writes packages to `dist/deb/` and `dist/rpm/`.
 
 ## License
 
